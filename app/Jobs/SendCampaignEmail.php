@@ -33,6 +33,12 @@ class SendCampaignEmail implements ShouldQueue
     public function handle(): void
     {
         try {
+            // Get the brand to check for SMTP settings
+            $brand = $this->campaign->brand;
+            
+            // Configure mail transport based on brand settings
+            $this->configureMailTransport($brand);
+            
             // Replace tokens in the message
             $message = $this->replaceTokens($this->campaign->message, $this->subscriber);
             $subject = $this->replaceTokens($this->campaign->subject_line, $this->subscriber);
@@ -79,6 +85,42 @@ class SendCampaignEmail implements ShouldQueue
                 'error' => $e->getMessage()
             ]);
             throw $e;
+        }
+    }
+
+    /**
+     * Configure mail transport based on brand SMTP settings or application default
+     */
+    private function configureMailTransport($brand): void
+    {
+        // Check if brand has SMTP settings configured
+        if ($brand->smtp_host && $brand->smtp_username && $brand->smtp_password) {
+            // Use brand's SMTP settings
+            $transport = new \Symfony\Component\Mailer\Transport\Smtp\EsmtpTransport(
+                $brand->smtp_host,
+                $brand->smtp_port ?? 587,
+                $brand->smtp_encryption === 'ssl'
+            );
+            
+            $transport->setUsername($brand->smtp_username);
+            $transport->setPassword($brand->smtp_password);
+            
+            // Create mailer with custom transport
+            $mailer = new \Symfony\Component\Mailer\Mailer($transport);
+            
+            // Set the mailer on Mail facade
+            Mail::setSymfonyTransport($transport);
+            
+            Log::info("Using brand SMTP settings", [
+                'brand_id' => $brand->id,
+                'smtp_host' => $brand->smtp_host
+            ]);
+        } else {
+            // Use application default (SES or configured mailer)
+            Log::info("Using application default mail settings", [
+                'brand_id' => $brand->id,
+                'mailer' => config('mail.default')
+            ]);
         }
     }
 

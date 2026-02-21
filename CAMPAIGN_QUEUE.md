@@ -14,11 +14,27 @@ The email campaign system uses Laravel's queue system to send emails in the back
    - Queue: `campaigns`
 
 2. **SendCampaignEmail** - Sends individual email to one subscriber
+   - Checks if brand has SMTP settings configured
+   - If brand has SMTP (host, username, password), uses brand's SMTP server
+   - If brand SMTP is empty, falls back to application's default mailer (AWS SES)
    - Replaces personalization tokens ({first_name}, {last_name}, {email}, etc.)
    - Adds tracking pixel for open tracking
    - Replaces links with tracking URLs for click tracking
    - Increments campaign stats (total_sent)
    - Queue: `emails`
+
+### Email Service Configuration
+The system intelligently selects the email service:
+
+1. **Brand SMTP Settings** (Priority 1)
+   - If `smtp_host`, `smtp_username`, and `smtp_password` are configured in the brand
+   - Uses the brand's dedicated SMTP server
+   - Allows each brand to use their own email service
+
+2. **Application Default** (Fallback)
+   - If brand SMTP is not configured
+   - Uses the application's default mail driver (typically AWS SES)
+   - Configured in `.env` file under `MAIL_*` settings
 
 ### Real-time Updates
 The system broadcasts campaign stats updates using Laravel Echo:

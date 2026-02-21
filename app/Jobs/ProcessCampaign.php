@@ -32,6 +32,9 @@ class ProcessCampaign implements ShouldQueue
     public function handle(): void
     {
         try {
+            // Load brand relationship
+            $this->campaign->load('brand');
+            
             // Update campaign status to sending
             $this->campaign->update(['status' => 'sending']);
             broadcast(new CampaignStatsUpdated($this->campaign->fresh()));
