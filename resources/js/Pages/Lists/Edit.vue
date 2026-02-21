@@ -1,7 +1,6 @@
 <script setup>
 import BrandLayout from '@/Layouts/BrandLayout.vue';
 import { Head, Link, useForm } from '@inertiajs/vue3';
-import { ref } from 'vue';
 
 const props = defineProps({
     list: Object,
@@ -40,6 +39,20 @@ const submit = () => {
                         <p class="mt-1 text-sm text-gray-600">
                             Update list settings and email configurations
                         </p>
+                        <div class="mt-3 flex items-center space-x-4 text-sm">
+                            <Link
+                                :href="route('brands.lists.custom-fields.index', { brand: brand.id, list: list.id })"
+                                class="text-indigo-600 hover:text-indigo-900 font-medium"
+                            >
+                                Manage Custom Fields →
+                            </Link>
+                            <Link
+                                :href="route('brands.lists.subscribers.index', { brand: brand.id, list: list.id })"
+                                class="text-indigo-600 hover:text-indigo-900 font-medium"
+                            >
+                                View Subscribers →
+                            </Link>
+                        </div>
                     </div>
                     <Link
                         :href="route('brands.lists.index', brand.id)"

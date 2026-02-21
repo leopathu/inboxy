@@ -31,6 +31,7 @@ Route::middleware('auth')->group(function () {
     
     // List management routes within brand context
     Route::resource('brands.lists', ListController::class)->except(['show', 'create']);
+    Route::get('/brands/{brand}/lists/{list}/custom-fields', [ListController::class, 'customFields'])->name('brands.lists.custom-fields.index');
     Route::post('/brands/{brand}/lists/{list}/custom-fields', [ListController::class, 'updateCustomFields'])->name('brands.lists.custom-fields');
     
     // Subscriber management routes within list context

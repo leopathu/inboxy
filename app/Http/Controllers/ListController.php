@@ -80,7 +80,6 @@ class ListController extends Controller
                 'confirmation_subject', 'confirmation_message',
                 'unsubscribe_enabled', 'goodbye_subject', 'goodbye_message'
             ]),
-            'customFields' => $list->customFields,
             'brand' => $brand->only('id', 'name', 'brand_logo', 'from_name', 'from_email'),
         ]);
     }
@@ -139,6 +138,26 @@ class ListController extends Controller
     }
 
     /**
+     * Display custom fields management page.
+     */
+    public function customFields(Brand $brand, EmailList $list): Response
+    {
+        if (!auth()->user()->isAdmin() && !auth()->user()->brands->contains($brand->id)) {
+            abort(403);
+        }
+
+        if ($list->brand_id !== $brand->id) {
+            abort(404);
+        }
+
+        return Inertia::render('Lists/CustomFields', [
+            'list' => $list->only('id', 'name'),
+            'customFields' => $list->customFields,
+            'brand' => $brand->only('id', 'name', 'brand_logo', 'from_name', 'from_email'),
+        ]);
+    }
+
+    /**
      * Add/Update custom fields for a list.
      */
     public function updateCustomFields(Request $request, Brand $brand, EmailList $list): RedirectResponse
@@ -152,18 +171,18 @@ class ListController extends Controller
         }
 
         $validated = $request->validate([
-            'custom_fields' => 'required|array',
-            'custom_fields.*.field_name' => 'required|string|max:255',
-            'custom_fields.*.field_label' => 'required|string|max:255',
-            'custom_fields.*.field_type' => 'required|in:text,email,number,date,textarea',
-            'custom_fields.*.is_required' => 'boolean',
+            'fields' => 'required|array',
+            'fields.*.field_name' => 'required|string|max:255',
+            'fields.*.field_label' => 'required|string|max:255',
+            'fields.*.field_type' => 'required|in:text,email,number,date,textarea',
+            'fields.*.is_required' => 'boolean',
         ]);
 
         // Delete existing custom fields
         $list->customFields()->delete();
 
         // Create new custom fields
-        foreach ($validated['custom_fields'] as $index => $fieldData) {
+        foreach ($validated['fields'] as $index => $fieldData) {
             $list->customFields()->create([
                 'field_name' => $fieldData['field_name'],
                 'field_label' => $fieldData['field_label'],
