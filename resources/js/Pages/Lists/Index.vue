@@ -99,10 +99,13 @@ const deleteList = (list) => {
                             <tbody class="divide-y divide-gray-200 bg-white">
                                 <tr v-for="list in lists" :key="list.id" class="hover:bg-gray-50">
                                     <td class="whitespace-nowrap px-6 py-4">
-                                        <div class="text-sm font-medium text-gray-900">
+                                        <Link 
+                                            :href="route('brands.lists.subscribers.index', { brand: brand.id, list: list.id })"
+                                            class="text-sm font-medium text-indigo-600 hover:text-indigo-900"
+                                        >
                                             {{ list.name }}
-                                        </div>
-                                        <div class="text-xs text-gray-500">
+                                        </Link>
+                                        <div class="text-xs text-gray-500 mt-1">
                                             {{ list.optin_type === 'single' ? 'Single Opt-in' : 'Double Opt-in' }}
                                         </div>
                                     </td>

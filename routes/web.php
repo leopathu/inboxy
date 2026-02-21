@@ -6,6 +6,7 @@ use App\Http\Controllers\UserController;
 use App\Http\Controllers\BrandController;
 use App\Http\Controllers\BrandDashboardController;
 use App\Http\Controllers\ListController;
+use App\Http\Controllers\SubscriberController;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
@@ -30,6 +31,12 @@ Route::middleware('auth')->group(function () {
     
     // List management routes within brand context
     Route::resource('brands.lists', ListController::class)->except(['show', 'create']);
+    Route::post('/brands/{brand}/lists/{list}/custom-fields', [ListController::class, 'updateCustomFields'])->name('brands.lists.custom-fields');
+    
+    // Subscriber management routes within list context
+    Route::resource('brands.lists.subscribers', SubscriberController::class)->except(['show']);
+    Route::get('/brands/{brand}/lists/{list}/subscribers/import', [SubscriberController::class, 'import'])->name('brands.lists.subscribers.import');
+    Route::post('/brands/{brand}/lists/{list}/subscribers/import', [SubscriberController::class, 'processImport'])->name('brands.lists.subscribers.process-import');
     
     // Select brand route
     Route::post('/select-brand/{brand}', function ($brandId) {

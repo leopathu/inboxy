@@ -80,6 +80,7 @@ class ListController extends Controller
                 'confirmation_subject', 'confirmation_message',
                 'unsubscribe_enabled', 'goodbye_subject', 'goodbye_message'
             ]),
+            'customFields' => $list->customFields,
             'brand' => $brand->only('id', 'name', 'brand_logo', 'from_name', 'from_email'),
         ]);
     }
@@ -135,5 +136,43 @@ class ListController extends Controller
         $list->delete();
 
         return redirect()->route('brands.lists.index', $brand)->with('success', 'List deleted successfully.');
+    }
+
+    /**
+     * Add/Update custom fields for a list.
+     */
+    public function updateCustomFields(Request $request, Brand $brand, EmailList $list): RedirectResponse
+    {
+        if (!auth()->user()->isAdmin() && !auth()->user()->brands->contains($brand->id)) {
+            abort(403);
+        }
+
+        if ($list->brand_id !== $brand->id) {
+            abort(404);
+        }
+
+        $validated = $request->validate([
+            'custom_fields' => 'required|array',
+            'custom_fields.*.field_name' => 'required|string|max:255',
+            'custom_fields.*.field_label' => 'required|string|max:255',
+            'custom_fields.*.field_type' => 'required|in:text,email,number,date,textarea',
+            'custom_fields.*.is_required' => 'boolean',
+        ]);
+
+        // Delete existing custom fields
+        $list->customFields()->delete();
+
+        // Create new custom fields
+        foreach ($validated['custom_fields'] as $index => $fieldData) {
+            $list->customFields()->create([
+                'field_name' => $fieldData['field_name'],
+                'field_label' => $fieldData['field_label'],
+                'field_type' => $fieldData['field_type'],
+                'field_order' => $index,
+                'is_required' => $fieldData['is_required'] ?? false,
+            ]);
+        }
+
+        return back()->with('success', 'Custom fields updated successfully.');
     }
 }

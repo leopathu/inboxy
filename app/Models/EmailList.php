@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class EmailList extends Model
 {
@@ -33,22 +34,29 @@ class EmailList extends Model
         return $this->belongsTo(Brand::class);
     }
 
-    // Accessor methods for counts (will be implemented when subscribers table exists)
+    public function subscribers(): HasMany
+    {
+        return $this->hasMany(Subscriber::class, 'list_id');
+    }
+
+    public function customFields(): HasMany
+    {
+        return $this->hasMany(ListCustomField::class, 'list_id')->orderBy('field_order');
+    }
+
+    // Accessor methods for counts
     public function getActiveCountAttribute(): int
     {
-        // TODO: Implement when subscribers table exists
-        return 0;
+        return $this->subscribers()->where('status', 'active')->count();
     }
 
     public function getUnsubscribedCountAttribute(): int
     {
-        // TODO: Implement when subscribers table exists
-        return 0;
+        return $this->subscribers()->where('status', 'unsubscribed')->count();
     }
 
     public function getBouncedCountAttribute(): int
     {
-        // TODO: Implement when subscribers table exists
-        return 0;
+        return $this->subscribers()->where('status', 'bounced')->count();
     }
 }
