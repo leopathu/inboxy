@@ -3,7 +3,7 @@
         <Head title="Automations" />
 
         <div class="py-6">
-            <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+            <div class="px-4 sm:px-6 lg:px-8">
                 <!-- Header -->
                 <div class="mb-6 flex items-center justify-between">
                     <div>
