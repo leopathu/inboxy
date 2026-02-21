@@ -2,6 +2,8 @@
 import BrandLayout from '@/Layouts/BrandLayout.vue';
 import { Head, Link, useForm, router } from '@inertiajs/vue3';
 import { ref, computed, watch } from 'vue';
+import { Ckeditor as CKEditor } from '@ckeditor/ckeditor5-vue';
+import ClassicEditor from '@ckeditor/ckeditor5-build-classic';
 
 const props = defineProps({
     brand: Object,
@@ -11,6 +13,34 @@ const props = defineProps({
         default: null,
     },
 });
+
+const editor = ClassicEditor;
+const editorConfig = {
+    toolbar: {
+        items: [
+            'heading',
+            '|',
+            'bold',
+            'italic',
+            'link',
+            'bulletedList',
+            'numberedList',
+            '|',
+            'outdent',
+            'indent',
+            '|',
+            'imageUpload',
+            'blockQuote',
+            'insertTable',
+            'mediaEmbed',
+            'undo',
+            'redo',
+            '|',
+            'sourceEditing'
+        ]
+    },
+    height: '600px'
+};
 
 const currentStep = ref(1);
 const isEdit = computed(() => props.campaign !== null);
@@ -145,14 +175,15 @@ const tokens = {
     currentYear: '{current_year}',
 };
 
+const editorInstance = ref(null);
+
 const insertToken = (token) => {
-    // Insert token at cursor position in message field
-    const textarea = document.getElementById('message');
-    if (textarea) {
-        const start = textarea.selectionStart;
-        const end = textarea.selectionEnd;
-        const text = form.message;
-        form.message = text.substring(0, start) + token + text.substring(end);
+    // Simply append token to the message
+    // CKEditor will handle the insertion automatically via v-model
+    if (form.message) {
+        form.message += ' ' + token;
+    } else {
+        form.message = token;
     }
 };
 </script>
@@ -335,14 +366,11 @@ const insertToken = (token) => {
                                         <label for="message" class="block text-sm font-medium text-gray-700 mb-1">
                                             Message <span class="text-red-600">*</span>
                                         </label>
-                                        <textarea
-                                            id="message"
-                                            v-model="form.message"
-                                            rows="12"
-                                            required
-                                            class="w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 font-mono text-sm"
-                                            placeholder="Enter your email message (HTML supported)"
-                                        ></textarea>
+                                        <CKEditor 
+                                            :editor="editor" 
+                                            v-model="form.message" 
+                                            :config="editorConfig"
+                                        />
                                         <p v-if="form.errors.message" class="mt-1 text-sm text-red-600">
                                             {{ form.errors.message }}
                                         </p>
