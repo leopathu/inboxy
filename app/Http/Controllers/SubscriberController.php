@@ -300,4 +300,24 @@ class SubscriberController extends Controller
         return redirect()->route('brands.lists.subscribers.index', [$brand, $list])
             ->with('success', "Imported {$imported} subscribers, skipped {$skipped}.");
     }
+
+    /**
+     * Handle unsubscribe request.
+     */
+    public function unsubscribe($subscriberId, $token)
+    {
+        $subscriber = Subscriber::findOrFail($subscriberId);
+        
+        // Verify token
+        $expectedToken = md5($subscriber->email . config('app.key'));
+        if ($token !== $expectedToken) {
+            abort(403, 'Invalid unsubscribe token');
+        }
+
+        $subscriber->update(['status' => 'unsubscribed']);
+
+        return view('unsubscribe-success', [
+            'email' => $subscriber->email
+        ]);
+    }
 }

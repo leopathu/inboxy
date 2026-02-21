@@ -1,11 +1,14 @@
 <script setup>
 import BrandLayout from '@/Layouts/BrandLayout.vue';
 import { Head, Link, router } from '@inertiajs/vue3';
+import { ref, onMounted, onUnmounted } from 'vue';
 
 const props = defineProps({
     campaigns: Array,
     brand: Object,
 });
+
+const localCampaigns = ref([...props.campaigns]);
 
 const getStatusColor = (status) => {
     const colors = {
@@ -38,6 +41,36 @@ const deleteCampaign = (campaign) => {
         }));
     }
 };
+
+// Real-time stats updates
+let echoChannel = null;
+
+onMounted(() => {
+    if (window.Echo) {
+        echoChannel = window.Echo.private(`brand.${props.brand.id}`)
+            .listen('.campaign.stats.updated', (e) => {
+                // Update the campaign in the local list
+                const index = localCampaigns.value.findIndex(c => c.id === e.campaign.id);
+                if (index !== -1) {
+                    localCampaigns.value[index] = {
+                        ...localCampaigns.value[index],
+                        status: e.campaign.status,
+                        total_sent: e.campaign.total_sent,
+                        total_opens: e.campaign.total_opens,
+                        total_clicks: e.campaign.total_clicks,
+                        sent_at: e.campaign.sent_at,
+                    };
+                }
+            });
+    }
+});
+
+onUnmounted(() => {
+    if (echoChannel) {
+        echoChannel.stopListening('.campaign.stats.updated');
+        window.Echo.leave(`brand.${props.brand.id}`);
+    }
+});
 </script>
 
 <template>
@@ -114,7 +147,7 @@ const deleteCampaign = (campaign) => {
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-gray-200 bg-white">
-                            <tr v-for="campaign in campaigns" :key="campaign.id" class="hover:bg-gray-50">
+                            <tr v-for="campaign in localCampaigns" :key="campaign.id" class="hover:bg-gray-50">
                                 <td class="px-6 py-4">
                                     <div class="text-sm font-medium text-gray-900">
                                         {{ campaign.subject_line }}

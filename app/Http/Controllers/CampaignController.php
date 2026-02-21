@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Brand;
 use App\Models\Campaign;
 use App\Models\EmailList;
+use App\Jobs\ProcessCampaign;
 use Illuminate\Http\Request;
 use Illuminate\Http\RedirectResponse;
 use Inertia\Inertia;
@@ -86,6 +87,19 @@ class CampaignController extends Controller
             'total_recipients' => $totalRecipients,
         ]);
 
+        // Dispatch campaign processing job if status is 'sent' (send now)
+        if ($validated['status'] === 'sent') {
+            ProcessCampaign::dispatch($campaign)->onQueue('campaigns');
+        }
+
+        // Schedule campaign if status is 'scheduled'
+        if ($validated['status'] === 'scheduled' && $validated['scheduled_at']) {
+            $scheduledAt = \Carbon\Carbon::parse($validated['scheduled_at']);
+            ProcessCampaign::dispatch($campaign)
+                ->onQueue('campaigns')
+                ->delay($scheduledAt);
+        }
+
         return redirect()->route('brands.campaigns.index', $brand->id)
             ->with('success', 'Campaign created successfully.');
     }
@@ -153,6 +167,19 @@ class CampaignController extends Controller
             'total_recipients' => $totalRecipients,
         ]);
 
+        // Dispatch campaign processing job if status changed to 'sent'
+        if ($validated['status'] === 'sent' && $campaign->wasChanged('status')) {
+            ProcessCampaign::dispatch($campaign)->onQueue('campaigns');
+        }
+
+        // Schedule campaign if status is 'scheduled'
+        if ($validated['status'] === 'scheduled' && $validated['scheduled_at']) {
+            $scheduledAt = \Carbon\Carbon::parse($validated['scheduled_at']);
+            ProcessCampaign::dispatch($campaign)
+                ->onQueue('campaigns')
+                ->delay($scheduledAt);
+        }
+
         return redirect()->route('brands.campaigns.index', $brand->id)
             ->with('success', 'Campaign updated successfully.');
     }
@@ -201,5 +228,37 @@ class CampaignController extends Controller
             'success' => true,
             'message' => 'Test emails sent to: ' . implode(', ', $emails),
         ]);
+    }
+
+    /**
+     * Track email open.
+     */
+    public function trackOpen(Campaign $campaign, $subscriber)
+    {
+        $campaign->increment('total_opens');
+        
+        // Broadcast stats update
+        broadcast(new \App\Events\CampaignStatsUpdated($campaign->fresh()));
+
+        // Return 1x1 transparent pixel
+        return response(base64_decode('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'))
+            ->header('Content-Type', 'image/gif')
+            ->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+            ->header('Pragma', 'no-cache');
+    }
+
+    /**
+     * Track link click and redirect.
+     */
+    public function trackClick(Request $request, Campaign $campaign, $subscriber)
+    {
+        $campaign->increment('total_clicks');
+        
+        // Broadcast stats update
+        broadcast(new \App\Events\CampaignStatsUpdated($campaign->fresh()));
+
+        $url = base64_decode($request->query('url'));
+        
+        return redirect($url);
     }
 }

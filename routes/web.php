@@ -56,3 +56,8 @@ Route::middleware('auth')->group(function () {
 });
 
 require __DIR__.'/auth.php';
+
+// Public routes for campaign tracking
+Route::get('/campaigns/{campaign}/track/open/{subscriber}', [CampaignController::class, 'trackOpen'])->name('campaigns.track.open');
+Route::get('/campaigns/{campaign}/track/click/{subscriber}', [CampaignController::class, 'trackClick'])->name('campaigns.track.click');
+Route::get('/subscribers/{subscriber}/unsubscribe/{token}', [SubscriberController::class, 'unsubscribe'])->name('subscribers.unsubscribe');
