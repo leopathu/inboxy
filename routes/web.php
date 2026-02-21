@@ -9,6 +9,7 @@ use App\Http\Controllers\ListController;
 use App\Http\Controllers\SubscriberController;
 use App\Http\Controllers\CampaignController;
 use App\Http\Controllers\AutomationController;
+use App\Http\Controllers\SuppressionListController;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
@@ -27,6 +28,13 @@ Route::middleware('auth')->group(function () {
     
     // Brand dashboard
     Route::get('/brands/{brand}/dashboard', [BrandDashboardController::class, 'index'])->name('brands.dashboard');
+    
+    // Global suppression list management routes
+    Route::get('/suppression-list', [SuppressionListController::class, 'index'])->name('suppression-list.index');
+    Route::post('/suppression-list', [SuppressionListController::class, 'store'])->name('suppression-list.store');
+    Route::delete('/suppression-list/{suppression}', [SuppressionListController::class, 'destroy'])->name('suppression-list.destroy');
+    Route::post('/suppression-list/bulk-import', [SuppressionListController::class, 'bulkImport'])->name('suppression-list.bulk-import');
+    Route::get('/suppression-list/export', [SuppressionListController::class, 'export'])->name('suppression-list.export');
     
     // User management routes within brand context
     Route::resource('brands.users', UserController::class)->except(['show']);
@@ -69,4 +77,5 @@ require __DIR__.'/auth.php';
 // Public routes for campaign tracking
 Route::get('/campaigns/{campaign}/track/open/{subscriber}', [CampaignController::class, 'trackOpen'])->name('campaigns.track.open');
 Route::get('/campaigns/{campaign}/track/click/{subscriber}', [CampaignController::class, 'trackClick'])->name('campaigns.track.click');
+Route::post('/campaigns/{campaign}/bounce', [CampaignController::class, 'handleBounce'])->name('campaigns.handle-bounce');
 Route::get('/subscribers/{subscriber}/unsubscribe/{campaign}/{token}', [SubscriberController::class, 'unsubscribe'])->name('subscribers.unsubscribe');

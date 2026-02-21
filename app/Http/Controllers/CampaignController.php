@@ -228,12 +228,25 @@ class CampaignController extends Controller
 
         $emails = array_map('trim', explode(',', $validated['test_emails']));
 
+        // Filter out suppressed emails
+        $filtered = \App\Services\EmailService::filterEmails($emails);
+
+        if (count($filtered['blocked']) > 0) {
+            $blockedList = collect($filtered['blocked'])->pluck('email')->implode(', ');
+            return response()->json([
+                'success' => false,
+                'message' => 'Some emails are suppressed and cannot receive emails: ' . $blockedList,
+                'blocked' => $filtered['blocked'],
+            ], 422);
+        }
+
         // TODO: Implement actual email sending logic
-        // For now, just return success
+        // For now, just return success with filtered emails
 
         return response()->json([
             'success' => true,
-            'message' => 'Test emails sent to: ' . implode(', ', $emails),
+            'message' => 'Test emails sent to: ' . implode(', ', $filtered['allowed']),
+            'sent_to' => $filtered['allowed'],
         ]);
     }
 
@@ -403,6 +416,44 @@ class CampaignController extends Controller
             'lastSpam' => $lastSpam,
             'allCountries' => $allCountries,
         ]);
+    }
+
+    /**
+     * Handle bounce notification (webhook endpoint)
+     */
+    public function handleBounce(Request $request, Campaign $campaign)
+    {
+        $validated = $request->validate([
+            'subscriber_id' => 'required|exists:subscribers,id',
+            'email' => 'required|email',
+            'bounce_type' => 'nullable|string',
+            'reason' => 'nullable|string',
+        ]);
+
+        $subscriber = \App\Models\Subscriber::find($validated['subscriber_id']);
+
+        // Record the bounce
+        CampaignBounce::create([
+            'campaign_id' => $campaign->id,
+            'subscriber_id' => $validated['subscriber_id'],
+            'email' => $validated['email'],
+            'bounce_type' => $validated['bounce_type'] ?? 'hard',
+            'reason' => $validated['reason'] ?? 'Unknown bounce',
+            'bounced_at' => now(),
+        ]);
+
+        // Update campaign bounce counter
+        $campaign->increment('total_bounces');
+
+        // Automatically add to suppression list
+        \App\Models\SuppressionList::suppressEmail(
+            $validated['email'],
+            'bounce',
+            null,
+            "Auto-suppressed from campaign: {$campaign->name}. Reason: " . ($validated['reason'] ?? 'Bounced')
+        );
+
+        return response()->json(['success' => true, 'message' => 'Bounce recorded and email suppressed']);
     }
 
     /**

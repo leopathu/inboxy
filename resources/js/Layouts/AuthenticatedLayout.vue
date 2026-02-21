@@ -55,6 +55,21 @@ const sidebarOpen = ref(false);
                 </Link>
 
                 <Link
+                    :href="route('suppression-list.index')"
+                    :class="[
+                        'flex items-center px-4 py-3 mb-2 rounded-lg text-sm font-medium transition-colors',
+                        route().current('suppression-list.*')
+                            ? 'bg-gray-900 text-white'
+                            : 'text-gray-300 hover:bg-gray-700 hover:text-white'
+                    ]"
+                >
+                    <svg class="w-5 h-5 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
+                    </svg>
+                    Suppression List
+                </Link>
+
+                <Link
                     :href="route('profile.edit')"
                     :class="[
                         'flex items-center px-4 py-3 mb-2 rounded-lg text-sm font-medium transition-colors',
