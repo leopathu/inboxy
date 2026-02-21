@@ -8,6 +8,7 @@ use App\Http\Controllers\BrandDashboardController;
 use App\Http\Controllers\ListController;
 use App\Http\Controllers\SubscriberController;
 use App\Http\Controllers\CampaignController;
+use App\Http\Controllers\AutomationController;
 use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
@@ -44,6 +45,13 @@ Route::middleware('auth')->group(function () {
     Route::resource('brands.campaigns', CampaignController::class)->except(['show']);
     Route::post('/brands/{brand}/campaigns/{campaign}/send-test', [CampaignController::class, 'sendTest'])->name('brands.campaigns.send-test');
     Route::get('/brands/{brand}/campaigns/{campaign}/reports', [CampaignController::class, 'reports'])->name('brands.campaigns.reports');
+    
+    // Automation management routes within brand context
+    Route::resource('brands.automations', AutomationController::class);
+    Route::post('/brands/{brand}/automations/{automation}/publish', [AutomationController::class, 'publish'])->name('brands.automations.publish');
+    Route::post('/brands/{brand}/automations/{automation}/pause', [AutomationController::class, 'pause'])->name('brands.automations.pause');
+    Route::post('/brands/{brand}/automations/{automation}/resume', [AutomationController::class, 'resume'])->name('brands.automations.resume');
+    Route::get('/brands/{brand}/automations/{automation}/stats', [AutomationController::class, 'stats'])->name('brands.automations.stats');
     
     // Select brand route
     Route::post('/select-brand/{brand}', function ($brandId) {
