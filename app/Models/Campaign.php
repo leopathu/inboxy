@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Campaign extends Model
 {
@@ -27,6 +28,9 @@ class Campaign extends Model
         'total_sent',
         'total_opens',
         'total_clicks',
+        'total_unsubscribes',
+        'total_bounces',
+        'total_spam_reports',
     ];
 
     protected $casts = [
@@ -42,5 +46,30 @@ class Campaign extends Model
     public function brand(): BelongsTo
     {
         return $this->belongsTo(Brand::class);
+    }
+
+    public function opens(): HasMany
+    {
+        return $this->hasMany(CampaignOpen::class);
+    }
+
+    public function clicks(): HasMany
+    {
+        return $this->hasMany(CampaignClick::class);
+    }
+
+    public function unsubscribes(): HasMany
+    {
+        return $this->hasMany(CampaignUnsubscribe::class);
+    }
+
+    public function bounces(): HasMany
+    {
+        return $this->hasMany(CampaignBounce::class);
+    }
+
+    public function spamReports(): HasMany
+    {
+        return $this->hasMany(CampaignSpamReport::class);
     }
 }

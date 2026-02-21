@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Models\Brand;
 use App\Models\EmailList;
 use App\Models\Subscriber;
+use App\Models\Campaign;
+use App\Models\CampaignUnsubscribe;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -304,9 +306,10 @@ class SubscriberController extends Controller
     /**
      * Handle unsubscribe request.
      */
-    public function unsubscribe($subscriberId, $token)
+    public function unsubscribe($subscriberId, $campaignId, $token)
     {
         $subscriber = Subscriber::findOrFail($subscriberId);
+        $campaign = Campaign::findOrFail($campaignId);
         
         // Verify token
         $expectedToken = md5($subscriber->email . config('app.key'));
@@ -314,7 +317,21 @@ class SubscriberController extends Controller
             abort(403, 'Invalid unsubscribe token');
         }
 
+        // Track unsubscribe
+        CampaignUnsubscribe::create([
+            'campaign_id' => $campaign->id,
+            'subscriber_id' => $subscriber->id,
+            'ip_address' => request()->ip(),
+        ]);
+
+        // Increment campaign unsubscribe count
+        $campaign->increment('total_unsubscribes');
+
+        // Update subscriber status
         $subscriber->update(['status' => 'unsubscribed']);
+
+        // Broadcast stats update
+        broadcast(new \App\Events\CampaignStatsUpdated($campaign->fresh()));
 
         return view('unsubscribe-success', [
             'email' => $subscriber->email

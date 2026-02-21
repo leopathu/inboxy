@@ -43,6 +43,7 @@ Route::middleware('auth')->group(function () {
     // Campaign management routes within brand context
     Route::resource('brands.campaigns', CampaignController::class)->except(['show']);
     Route::post('/brands/{brand}/campaigns/{campaign}/send-test', [CampaignController::class, 'sendTest'])->name('brands.campaigns.send-test');
+    Route::get('/brands/{brand}/campaigns/{campaign}/reports', [CampaignController::class, 'reports'])->name('brands.campaigns.reports');
     
     // Select brand route
     Route::post('/select-brand/{brand}', function ($brandId) {
@@ -60,4 +61,4 @@ require __DIR__.'/auth.php';
 // Public routes for campaign tracking
 Route::get('/campaigns/{campaign}/track/open/{subscriber}', [CampaignController::class, 'trackOpen'])->name('campaigns.track.open');
 Route::get('/campaigns/{campaign}/track/click/{subscriber}', [CampaignController::class, 'trackClick'])->name('campaigns.track.click');
-Route::get('/subscribers/{subscriber}/unsubscribe/{token}', [SubscriberController::class, 'unsubscribe'])->name('subscribers.unsubscribe');
+Route::get('/subscribers/{subscriber}/unsubscribe/{campaign}/{token}', [SubscriberController::class, 'unsubscribe'])->name('subscribers.unsubscribe');

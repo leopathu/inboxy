@@ -5,9 +5,16 @@ namespace App\Http\Controllers;
 use App\Models\Brand;
 use App\Models\Campaign;
 use App\Models\EmailList;
+use App\Models\Subscriber;
+use App\Models\CampaignOpen;
+use App\Models\CampaignClick;
+use App\Models\CampaignUnsubscribe;
+use App\Models\CampaignBounce;
+use App\Models\CampaignSpamReport;
 use App\Jobs\ProcessCampaign;
 use Illuminate\Http\Request;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -233,12 +240,32 @@ class CampaignController extends Controller
     /**
      * Track email open.
      */
-    public function trackOpen(Campaign $campaign, $subscriber)
+    public function trackOpen(Campaign $campaign, $subscriberId)
     {
-        $campaign->increment('total_opens');
+        $subscriber = Subscriber::find($subscriberId);
         
-        // Broadcast stats update
-        broadcast(new \App\Events\CampaignStatsUpdated($campaign->fresh()));
+        if ($subscriber && $campaign->track_opens) {
+            // Get IP and user agent
+            $ipAddress = request()->ip();
+            $userAgent = request()->userAgent();
+            
+            // Get country from IP (you can use a GeoIP service here)
+            $country = $this->getCountryFromIp($ipAddress);
+            
+            // Create open record
+            CampaignOpen::create([
+                'campaign_id' => $campaign->id,
+                'subscriber_id' => $subscriber->id,
+                'ip_address' => $ipAddress,
+                'user_agent' => $userAgent,
+                'country' => $country,
+            ]);
+            
+            $campaign->increment('total_opens');
+            
+            // Broadcast stats update
+            broadcast(new \App\Events\CampaignStatsUpdated($campaign->fresh()));
+        }
 
         // Return 1x1 transparent pixel
         return response(base64_decode('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'))
@@ -250,15 +277,143 @@ class CampaignController extends Controller
     /**
      * Track link click and redirect.
      */
-    public function trackClick(Request $request, Campaign $campaign, $subscriber)
+    public function trackClick(Request $request, Campaign $campaign, $subscriberId)
     {
-        $campaign->increment('total_clicks');
-        
-        // Broadcast stats update
-        broadcast(new \App\Events\CampaignStatsUpdated($campaign->fresh()));
-
+        $subscriber = Subscriber::find($subscriberId);
         $url = base64_decode($request->query('url'));
         
+        if ($subscriber && $campaign->track_clicks) {
+            // Get IP and user agent
+            $ipAddress = request()->ip();
+            $userAgent = request()->userAgent();
+            
+            // Get country from IP
+            $country = $this->getCountryFromIp($ipAddress);
+            
+            // Create click record
+            CampaignClick::create([
+                'campaign_id' => $campaign->id,
+                'subscriber_id' => $subscriber->id,
+                'url' => $url,
+                'ip_address' => $ipAddress,
+                'user_agent' => $userAgent,
+                'country' => $country,
+            ]);
+            
+            $campaign->increment('total_clicks');
+            
+            // Broadcast stats update
+            broadcast(new \App\Events\CampaignStatsUpdated($campaign->fresh()));
+        }
+        
         return redirect($url);
+    }
+
+    /**
+     * Show campaign reports.
+     */
+    public function reports(Brand $brand, Campaign $campaign): Response
+    {
+        if (!auth()->user()->isAdmin() && !auth()->user()->brands->contains($brand->id)) {
+            abort(403);
+        }
+
+        if ($campaign->brand_id !== $brand->id) {
+            abort(404);
+        }
+
+        // Calculate statistics
+        $totalSent = $campaign->total_sent;
+        $totalOpened = $campaign->opens()->distinct('subscriber_id')->count();
+        $totalNotOpened = $totalSent - $totalOpened;
+        $totalClicked = $campaign->clicks()->distinct('subscriber_id')->count();
+        $totalUnsubscribed = $campaign->unsubscribes()->count();
+        $totalBounced = $campaign->bounces()->count();
+        $totalSpam = $campaign->spamReports()->count();
+
+        // Top 10 countries for opens
+        $topCountries = $campaign->opens()
+            ->select('country', DB::raw('count(*) as opens'))
+            ->whereNotNull('country')
+            ->groupBy('country')
+            ->orderByDesc('opens')
+            ->limit(10)
+            ->get();
+
+        // Link activity
+        $linkActivity = $campaign->clicks()
+            ->select('url', DB::raw('count(*) as total_clicks'), DB::raw('count(distinct subscriber_id) as unique_clicks'))
+            ->groupBy('url')
+            ->orderByDesc('total_clicks')
+            ->get();
+
+        // Last 10 opens
+        $lastOpens = $campaign->opens()
+            ->with('subscriber')
+            ->orderByDesc('created_at')
+            ->limit(10)
+            ->get();
+
+        // Last 10 unsubscribes
+        $lastUnsubscribes = $campaign->unsubscribes()
+            ->with('subscriber')
+            ->orderByDesc('created_at')
+            ->limit(10)
+            ->get();
+
+        // Last 10 bounces
+        $lastBounces = $campaign->bounces()
+            ->with('subscriber')
+            ->orderByDesc('created_at')
+            ->limit(10)
+            ->get();
+
+        // Last 10 spam reports
+        $lastSpam = $campaign->spamReports()
+            ->with('subscriber')
+            ->orderByDesc('created_at')
+            ->limit(10)
+            ->get();
+
+        // All countries with opens
+        $allCountries = $campaign->opens()
+            ->select('country', DB::raw('count(*) as opens'))
+            ->whereNotNull('country')
+            ->groupBy('country')
+            ->orderByDesc('opens')
+            ->get();
+
+        return Inertia::render('Campaigns/Reports', [
+            'brand' => $brand->only('id', 'name', 'brand_logo'),
+            'campaign' => $campaign,
+            'statistics' => [
+                'sent' => $totalSent,
+                'opened' => $totalOpened,
+                'not_opened' => $totalNotOpened,
+                'clicked' => $totalClicked,
+                'unsubscribed' => $totalUnsubscribed,
+                'bounced' => $totalBounced,
+                'spam' => $totalSpam,
+            ],
+            'topCountries' => $topCountries,
+            'linkActivity' => $linkActivity,
+            'lastOpens' => $lastOpens,
+            'lastUnsubscribes' => $lastUnsubscribes,
+            'lastBounces' => $lastBounces,
+            'lastSpam' => $lastSpam,
+            'allCountries' => $allCountries,
+        ]);
+    }
+
+    /**
+     * Get country from IP address.
+     */
+    private function getCountryFromIp($ip)
+    {
+        // For now, return null. You can integrate with a GeoIP service like:
+        // - geoip2/geoip2 (MaxMind)
+        // - stevebauman/location
+        // - torann/geoip
+        return null;
     }
 }

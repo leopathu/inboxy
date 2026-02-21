@@ -140,6 +140,7 @@ class SendCampaignEmail implements ShouldQueue
             '{current_year}' => now()->format('Y'),
             '{unsubscribe_link}' => route('subscribers.unsubscribe', [
                 'subscriber' => $subscriber->id,
+                'campaign' => $this->campaign->id,
                 'token' => md5($subscriber->email . config('app.key'))
             ])
         ];

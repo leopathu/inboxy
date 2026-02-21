@@ -149,9 +149,12 @@ onUnmounted(() => {
                         <tbody class="divide-y divide-gray-200 bg-white">
                             <tr v-for="campaign in localCampaigns" :key="campaign.id" class="hover:bg-gray-50">
                                 <td class="px-6 py-4">
-                                    <div class="text-sm font-medium text-gray-900">
+                                    <Link 
+                                        :href="route('brands.campaigns.reports', { brand: brand.id, campaign: campaign.id })"
+                                        class="text-sm font-medium text-indigo-600 hover:text-indigo-900 hover:underline"
+                                    >
                                         {{ campaign.subject_line }}
-                                    </div>
+                                    </Link>
                                     <div class="text-sm text-gray-500">
                                         From: {{ campaign.from_name }}
                                     </div>
