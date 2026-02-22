@@ -68,6 +68,8 @@ const showNodeConfig = ref(false);
 const nodeLibraryOpen = ref(true);
 const saving = ref(false);
 const publishing = ref(false);
+const editingTitle = ref(false);
+const automationName = ref(props.automation?.name || 'Untitled Automation');
 
 // Node configuration forms
 const nodeConfig = ref({});
@@ -206,6 +208,7 @@ const saveWorkflow = async () => {
     saving.value = true;
     try {
         const workflowData = {
+            name: automationName.value,
             canvas_data: {
                 nodes: nodes.value,
                 edges: edges.value,
@@ -218,6 +221,7 @@ const saveWorkflow = async () => {
                 position: node.position,
             })),
             connections: edges.value.map(edge => ({
+                connection_id: edge.id,
                 source_node_id: edge.source,
                 target_node_id: edge.target,
                 source_handle: edge.sourceHandle || 'default',
@@ -249,7 +253,7 @@ const publishWorkflow = async () => {
 </script>
 
 <template>
-    <Head :title="`${automation?.name || 'New Automation'} - ${brand.name}`" />
+    <Head :title="`${automationName} - ${brand.name}`" />
 
     <BrandLayout :brand="brand">
         <div class="h-[calc(100vh-8rem)] flex">
@@ -299,9 +303,35 @@ const publishWorkflow = async () => {
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
                             </svg>
                         </Link>
-                        <h2 class="text-lg font-semibold text-gray-900">
-                            {{ automation?.name || 'New Automation' }}
-                        </h2>
+                        <div class="flex items-center gap-2">
+                            <input
+                                v-if="editingTitle"
+                                v-model="automationName"
+                                @blur="editingTitle = false"
+                                @keyup.enter="editingTitle = false"
+                                type="text"
+                                class="text-lg font-semibold text-gray-900 border-b-2 border-blue-500 focus:outline-none bg-transparent"
+                                autofocus
+                            />
+                            <h2 
+                                v-else
+                                @click="editingTitle = true"
+                                class="text-lg font-semibold text-gray-900 cursor-pointer hover:text-blue-600"
+                                title="Click to edit"
+                            >
+                                {{ automationName }}
+                            </h2>
+                            <button
+                                v-if="!editingTitle"
+                                @click="editingTitle = true"
+                                class="text-gray-400 hover:text-gray-600"
+                                title="Edit name"
+                            >
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+                                </svg>
+                            </button>
+                        </div>
                         <span v-if="automation?.status" :class="[
                             'px-2 py-1 text-xs font-medium rounded-full',
                             automation.status === 'active' ? 'bg-green-100 text-green-800' :

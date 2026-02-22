@@ -104,6 +104,7 @@ class AutomationController extends Controller
             foreach ($validated['connections'] as $connData) {
                 AutomationConnection::create([
                     'workflow_id' => $automation->id,
+                    'connection_id' => $connData['connection_id'] ?? 'conn_' . uniqid(),
                     'source_node_id' => $connData['source_node_id'],
                     'target_node_id' => $connData['target_node_id'],
                     'source_handle' => $connData['source_handle'] ?? 'default',
@@ -223,6 +224,7 @@ class AutomationController extends Controller
             foreach ($validated['connections'] as $connData) {
                 AutomationConnection::create([
                     'workflow_id' => $automation->id,
+                    'connection_id' => $connData['connection_id'] ?? 'conn_' . uniqid(),
                     'source_node_id' => $connData['source_node_id'],
                     'target_node_id' => $connData['target_node_id'],
                     'source_handle' => $connData['source_handle'] ?? 'default',
