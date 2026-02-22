@@ -175,7 +175,7 @@ class ListController extends Controller
             'fields.*.field_name' => 'required|string|max:255',
             'fields.*.field_label' => 'required|string|max:255',
             'fields.*.field_type' => 'required|in:text,email,number,date,textarea',
-            'fields.*.is_required' => 'boolean',
+            'fields.*.is_required' => 'sometimes|boolean',
         ]);
 
         // Delete existing custom fields
