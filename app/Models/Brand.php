@@ -60,4 +60,9 @@ class Brand extends Model
     {
         return $this->hasMany(EmailList::class);
     }
+
+    public function campaigns(): HasMany
+    {
+        return $this->hasMany(Campaign::class);
+    }
 }

@@ -13,6 +13,8 @@ const props = defineProps({
     brand: Object,
     automation: Object,
     errors: Object,
+    lists: Array,
+    templates: Array,
 });
 
 // Node library categories and types
@@ -73,8 +75,15 @@ const nodeConfig = ref({});
 // Initialize workflow from props
 onMounted(() => {
     if (props.automation?.canvas_data) {
-        nodes.value = props.automation.canvas_data.nodes || [];
-        edges.value = props.automation.canvas_data.edges || [];
+        const savedNodes = props.automation.canvas_data.nodes || [];
+        const savedEdges = props.automation.canvas_data.edges || [];
+        
+        if (savedNodes.length > 0) {
+            addNodes(savedNodes);
+        }
+        if (savedEdges.length > 0) {
+            addEdges(savedEdges);
+        }
     }
 });
 
@@ -124,16 +133,28 @@ const onDragOver = (event) => {
 // Get default configuration for node type
 const getDefaultConfig = (nodeType) => {
     const configs = {
-        send_email: { template_id: null, subject: '', from_name: '' },
+        // Triggers
+        subscriber_added: { list_id: null, segment_filter: '', tag_filter: [] },
+        email_opened: { campaign_id: null, timeframe: 'any' },
+        email_clicked: { campaign_id: null, link_url: '', timeframe: 'any' },
+        tag_added: { tag_name: '' },
+        birthday: { days_before: 0, send_time: '09:00' },
+        form_submitted: { form_id: null },
+        webhook_received: { webhook_url: '' },
+        
+        // Actions
+        send_email: { template_id: null, subject: '', from_name: '', from_email: '', message: '', delay_minutes: 0 },
         send_sms: { message: '', from_number: '' },
-        add_tag: { tag_id: null },
-        remove_tag: { tag_id: null },
-        update_field: { field_name: '', value: '' },
-        move_to_list: { list_id: null, remove_from_current: false },
+        add_tag: { tag_name: '' },
+        remove_tag: { tag_name: '' },
+        update_field: { field_name: '', value: '', value_type: 'static' },
+        move_to_list: { list_id: null, remove_from_current: false, copy_custom_fields: true },
         wait_time: { duration: 1, unit: 'hours' },
         wait_until: { date_field: '', time: '09:00' },
         call_webhook: { url: '', method: 'POST', headers: {}, body: '' },
-        if_else: { field: '', operator: 'equals', value: '' },
+        
+        // Conditions
+        if_else: { field: '', operator: 'equals', value: '', field_type: 'subscriber' },
         multi_condition: { operator: 'all', conditions: [] },
         ab_split: { split_percentage: 50 },
         time_condition: { days: [], time_from: '09:00', time_to: '17:00' },
@@ -321,8 +342,6 @@ const publishWorkflow = async () => {
                 <!-- Vue Flow Canvas -->
                 <div class="flex-1 relative">
                     <VueFlow
-                        v-model:nodes="nodes"
-                        v-model:edges="edges"
                         @drop="onDrop"
                         @dragover="onDragOver"
                         @node-click="onNodeClick"
@@ -356,80 +375,353 @@ const publishWorkflow = async () => {
                 </div>
 
                 <div class="p-4 space-y-4">
-                    <!-- Send Email Config -->
-                    <template v-if="selectedNode.data.nodeType === 'send_email'">
+                    <!-- TRIGGERS -->
+                    
+                    <!-- Subscriber Added Trigger -->
+                    <template v-if="selectedNode.data.nodeType === 'subscriber_added'">
                         <div>
-                            <label class="block text-sm font-medium text-gray-700 mb-1">Subject</label>
-                            <input v-model="nodeConfig.subject" type="text" class="w-full px-3 py-2 border border-gray-300 rounded-md" />
+                            <label class="block text-sm font-medium text-gray-700 mb-1">List *</label>
+                            <select v-model="nodeConfig.list_id" class="w-full px-3 py-2 border border-gray-300 rounded-md" required>
+                                <option :value="null">Select a list</option>
+                                <option v-for="list in lists" :key="list.id" :value="list.id">{{ list.name }}</option>
+                            </select>
+                            <p class="text-xs text-gray-500 mt-1">Trigger when subscriber is added to this list</p>
                         </div>
                         <div>
-                            <label class="block text-sm font-medium text-gray-700 mb-1">From Name</label>
-                            <input v-model="nodeConfig.from_name" type="text" class="w-full px-3 py-2 border border-gray-300 rounded-md" />
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Segment Filter (Optional)</label>
+                            <input v-model="nodeConfig.segment_filter" type="text" placeholder="e.g., status:active" class="w-full px-3 py-2 border border-gray-300 rounded-md" />
+                            <p class="text-xs text-gray-500 mt-1">Additional filter criteria for subscribers</p>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Required Tags (Optional)</label>
+                            <input v-model="nodeConfig.tag_filter" type="text" placeholder="tag1, tag2" class="w-full px-3 py-2 border border-gray-300 rounded-md" />
+                            <p class="text-xs text-gray-500 mt-1">Comma-separated tags subscriber must have</p>
                         </div>
                     </template>
 
-                    <!-- Wait Time Config -->
-                    <template v-if="selectedNode.data.nodeType === 'wait_time'">
+                    <!-- Email Opened Trigger -->
+                    <template v-if="selectedNode.data.nodeType === 'email_opened'">
                         <div>
-                            <label class="block text-sm font-medium text-gray-700 mb-1">Duration</label>
-                            <input v-model.number="nodeConfig.duration" type="number" min="1" class="w-full px-3 py-2 border border-gray-300 rounded-md" />
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Campaign (Optional)</label>
+                            <select v-model="nodeConfig.campaign_id" class="w-full px-3 py-2 border border-gray-300 rounded-md">
+                                <option :value="null">Any campaign</option>
+                                <option v-for="template in templates" :key="template.id" :value="template.id">{{ template.subject_line }}</option>
+                            </select>
                         </div>
                         <div>
-                            <label class="block text-sm font-medium text-gray-700 mb-1">Unit</label>
-                            <select v-model="nodeConfig.unit" class="w-full px-3 py-2 border border-gray-300 rounded-md">
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Timeframe</label>
+                            <select v-model="nodeConfig.timeframe" class="w-full px-3 py-2 border border-gray-300 rounded-md">
+                                <option value="any">Any time</option>
+                                <option value="last_hour">Last hour</option>
+                                <option value="last_day">Last 24 hours</option>
+                                <option value="last_week">Last 7 days</option>
+                            </select>
+                        </div>
+                    </template>
+
+                    <!-- Email Clicked Trigger -->
+                    <template v-if="selectedNode.data.nodeType === 'email_clicked'">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Campaign (Optional)</label>
+                            <select v-model="nodeConfig.campaign_id" class="w-full px-3 py-2 border border-gray-300 rounded-md">
+                                <option :value="null">Any campaign</option>
+                                <option v-for="template in templates" :key="template.id" :value="template.id">{{ template.subject_line }}</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Link URL (Optional)</label>
+                            <input v-model="nodeConfig.link_url" type="url" placeholder="https://example.com" class="w-full px-3 py-2 border border-gray-300 rounded-md" />
+                            <p class="text-xs text-gray-500 mt-1">Filter by specific link clicked</p>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Timeframe</label>
+                            <select v-model="nodeConfig.timeframe" class="w-full px-3 py-2 border border-gray-300 rounded-md">
+                                <option value="any">Any time</option>
+                                <option value="last_hour">Last hour</option>
+                                <option value="last_day">Last 24 hours</option>
+                                <option value="last_week">Last 7 days</option>
+                            </select>
+                        </div>
+                    </template>
+
+                    <!-- Tag Added Trigger -->
+                    <template v-if="selectedNode.data.nodeType === 'tag_added'">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Tag Name *</label>
+                            <input v-model="nodeConfig.tag_name" type="text" placeholder="e.g., VIP" class="w-full px-3 py-2 border border-gray-300 rounded-md" required />
+                            <p class="text-xs text-gray-500 mt-1">Trigger when this tag is added to a subscriber</p>
+                        </div>
+                    </template>
+
+                    <!-- Birthday Trigger -->
+                    <template v-if="selectedNode.data.nodeType === 'birthday'">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Days Before Birthday</label>
+                            <input v-model.number="nodeConfig.days_before" type="number" min="0" max="30" class="w-full px-3 py-2 border border-gray-300 rounded-md" />
+                            <p class="text-xs text-gray-500 mt-1">0 = on birthday, 1 = day before, etc.</p>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Send Time</label>
+                            <input v-model="nodeConfig.send_time" type="time" class="w-full px-3 py-2 border border-gray-300 rounded-md" />
+                        </div>
+                    </template>
+
+                    <!-- Webhook Received Trigger -->
+                    <template v-if="selectedNode.data.nodeType === 'webhook_received'">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Webhook URL</label>
+                            <input v-model="nodeConfig.webhook_url" type="text" readonly class="w-full px-3 py-2 border border-gray-300 rounded-md bg-gray-50" />
+                            <p class="text-xs text-gray-500 mt-1">This URL will be generated when you save</p>
+                        </div>
+                    </template>
+
+                    <!-- ACTIONS -->
+
+                    <!-- Send Email Action -->
+                    <template v-if="selectedNode.data.nodeType === 'send_email'">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Email Template</label>
+                            <select v-model="nodeConfig.template_id" class="w-full px-3 py-2 border border-gray-300 rounded-md">
+                                <option :value="null">Create new email</option>
+                                <option v-for="template in templates" :key="template.id" :value="template.id">{{ template.subject_line }}</option>
+                            </select>
+                        </div>
+                        <template v-if="nodeConfig.template_id">
+                            <div class="bg-blue-50 border border-blue-200 rounded-md p-3 text-sm text-blue-800">
+                                <p class="font-medium">Using template: {{ templates.find(t => t.id === nodeConfig.template_id)?.subject_line }}</p>
+                                <p class="text-xs mt-1">You can override settings below</p>
+                            </div>
+                        </template>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Subject Line *</label>
+                            <input v-model="nodeConfig.subject" type="text" placeholder="Email subject" class="w-full px-3 py-2 border border-gray-300 rounded-md" required />
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">From Name *</label>
+                            <input v-model="nodeConfig.from_name" type="text" placeholder="Your Name" class="w-full px-3 py-2 border border-gray-300 rounded-md" required />
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">From Email *</label>
+                            <input v-model="nodeConfig.from_email" type="email" placeholder="sender@example.com" class="w-full px-3 py-2 border border-gray-300 rounded-md" required />
+                        </div>
+                        <div v-if="!nodeConfig.template_id">
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Email Content *</label>
+                            <textarea v-model="nodeConfig.message" rows="6" placeholder="Email body (HTML supported)" class="w-full px-3 py-2 border border-gray-300 rounded-md font-mono text-sm"></textarea>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Delay (minutes)</label>
+                            <input v-model.number="nodeConfig.delay_minutes" type="number" min="0" class="w-full px-3 py-2 border border-gray-300 rounded-md" />
+                            <p class="text-xs text-gray-500 mt-1">Wait before sending (0 = immediate)</p>
+                        </div>
+                    </template>
+
+                    <!-- Send SMS Action -->
+                    <template v-if="selectedNode.data.nodeType === 'send_sms'">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Message *</label>
+                            <textarea v-model="nodeConfig.message" rows="4" placeholder="SMS message content" maxlength="160" class="w-full px-3 py-2 border border-gray-300 rounded-md" required></textarea>
+                            <p class="text-xs text-gray-500 mt-1">{{ nodeConfig.message?.length || 0 }}/160 characters</p>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">From Number</label>
+                            <input v-model="nodeConfig.from_number" type="tel" placeholder="+1234567890" class="w-full px-3 py-2 border border-gray-300 rounded-md" />
+                        </div>
+                    </template>
+
+                    <!-- Add Tag Action -->
+                    <template v-if="selectedNode.data.nodeType === 'add_tag'">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Tag Name *</label>
+                            <input v-model="nodeConfig.tag_name" type="text" placeholder="e.g., Engaged" class="w-full px-3 py-2 border border-gray-300 rounded-md" required />
+                            <p class="text-xs text-gray-500 mt-1">Tag will be added to the subscriber</p>
+                        </div>
+                    </template>
+
+                    <!-- Remove Tag Action -->
+                    <template v-if="selectedNode.data.nodeType === 'remove_tag'">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Tag Name *</label>
+                            <input v-model="nodeConfig.tag_name" type="text" placeholder="e.g., Trial" class="w-full px-3 py-2 border border-gray-300 rounded-md" required />
+                            <p class="text-xs text-gray-500 mt-1">Tag will be removed from the subscriber</p>
+                        </div>
+                    </template>
+
+                    <!-- Update Field Action -->
+                    <template v-if="selectedNode.data.nodeType === 'update_field'">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Field Name *</label>
+                            <input v-model="nodeConfig.field_name" type="text" placeholder="e.g., last_purchase_date" class="w-full px-3 py-2 border border-gray-300 rounded-md" required />
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Value Type</label>
+                            <select v-model="nodeConfig.value_type" class="w-full px-3 py-2 border border-gray-300 rounded-md">
+                                <option value="static">Static Value</option>
+                                <option value="current_date">Current Date</option>
+                                <option value="increment">Increment by 1</option>
+                                <option value="decrement">Decrement by 1</option>
+                            </select>
+                        </div>
+                        <div v-if="nodeConfig.value_type === 'static'">
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Value *</label>
+                            <input v-model="nodeConfig.value" type="text" placeholder="New value" class="w-full px-3 py-2 border border-gray-300 rounded-md" required />
+                        </div>
+                    </template>
+
+                    <!-- Move to List Action -->
+                    <template v-if="selectedNode.data.nodeType === 'move_to_list'">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Target List *</label>
+                            <select v-model="nodeConfig.list_id" class="w-full px-3 py-2 border border-gray-300 rounded-md" required>
+                                <option :value="null">Select a list</option>
+                                <option v-for="list in lists" :key="list.id" :value="list.id">{{ list.name }}</option>
+                            </select>
+                        </div>
+                        <div class="flex items-start gap-2">
+                            <input v-model="nodeConfig.remove_from_current" type="checkbox" id="remove_current" class="mt-1" />
+                            <label for="remove_current" class="text-sm text-gray-700">
+                                Remove from current list (move instead of copy)
+                            </label>
+                        </div>
+                        <div class="flex items-start gap-2">
+                            <input v-model="nodeConfig.copy_custom_fields" type="checkbox" id="copy_fields" class="mt-1" />
+                            <label for="copy_fields" class="text-sm text-gray-700">
+                                Copy custom fields to new list
+                            </label>
+                        </div>
+                    </template>
+
+                    <!-- Wait Time Action -->
+                    <template v-if="selectedNode.data.nodeType === 'wait_time'">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Duration *</label>
+                            <input v-model.number="nodeConfig.duration" type="number" min="1" class="w-full px-3 py-2 border border-gray-300 rounded-md" required />
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Unit *</label>
+                            <select v-model="nodeConfig.unit" class="w-full px-3 py-2 border border-gray-300 rounded-md" required>
                                 <option value="minutes">Minutes</option>
                                 <option value="hours">Hours</option>
                                 <option value="days">Days</option>
                                 <option value="weeks">Weeks</option>
                             </select>
                         </div>
-                    </template>
-
-                    <!-- If/Else Config -->
-                    <template v-if="selectedNode.data.nodeType === 'if_else'">
-                        <div>
-                            <label class="block text-sm font-medium text-gray-700 mb-1">Field</label>
-                            <input v-model="nodeConfig.field" type="text" class="w-full px-3 py-2 border border-gray-300 rounded-md" />
-                        </div>
-                        <div>
-                            <label class="block text-sm font-medium text-gray-700 mb-1">Operator</label>
-                            <select v-model="nodeConfig.operator" class="w-full px-3 py-2 border border-gray-300 rounded-md">
-                                <option value="equals">Equals</option>
-                                <option value="not_equals">Not Equals</option>
-                                <option value="contains">Contains</option>
-                                <option value="greater_than">Greater Than</option>
-                                <option value="less_than">Less Than</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label class="block text-sm font-medium text-gray-700 mb-1">Value</label>
-                            <input v-model="nodeConfig.value" type="text" class="w-full px-3 py-2 border border-gray-300 rounded-md" />
+                        <div class="bg-gray-50 border border-gray-200 rounded-md p-3 text-sm text-gray-600">
+                            Wait for {{ nodeConfig.duration }} {{ nodeConfig.unit }} before continuing
                         </div>
                     </template>
 
-                    <!-- A/B Split Config -->
-                    <template v-if="selectedNode.data.nodeType === 'ab_split'">
+                    <!-- Wait Until Action -->
+                    <template v-if="selectedNode.data.nodeType === 'wait_until'">
                         <div>
-                            <label class="block text-sm font-medium text-gray-700 mb-1">Split Percentage (Path A)</label>
-                            <input v-model.number="nodeConfig.split_percentage" type="number" min="0" max="100" class="w-full px-3 py-2 border border-gray-300 rounded-md" />
-                            <p class="text-xs text-gray-500 mt-1">Path B gets {{ 100 - nodeConfig.split_percentage }}%</p>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Date Field *</label>
+                            <input v-model="nodeConfig.date_field" type="text" placeholder="e.g., subscription_renewal_date" class="w-full px-3 py-2 border border-gray-300 rounded-md" required />
+                            <p class="text-xs text-gray-500 mt-1">Subscriber custom field containing a date</p>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Time *</label>
+                            <input v-model="nodeConfig.time" type="time" class="w-full px-3 py-2 border border-gray-300 rounded-md" required />
                         </div>
                     </template>
 
-                    <!-- Webhook Config -->
+                    <!-- Call Webhook Action -->
                     <template v-if="selectedNode.data.nodeType === 'call_webhook'">
                         <div>
-                            <label class="block text-sm font-medium text-gray-700 mb-1">URL</label>
-                            <input v-model="nodeConfig.url" type="url" class="w-full px-3 py-2 border border-gray-300 rounded-md" />
+                            <label class="block text-sm font-medium text-gray-700 mb-1">URL *</label>
+                            <input v-model="nodeConfig.url" type="url" placeholder="https://api.example.com/endpoint" class="w-full px-3 py-2 border border-gray-300 rounded-md" required />
                         </div>
                         <div>
-                            <label class="block text-sm font-medium text-gray-700 mb-1">Method</label>
-                            <select v-model="nodeConfig.method" class="w-full px-3 py-2 border border-gray-300 rounded-md">
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Method *</label>
+                            <select v-model="nodeConfig.method" class="w-full px-3 py-2 border border-gray-300 rounded-md" required>
                                 <option value="GET">GET</option>
                                 <option value="POST">POST</option>
                                 <option value="PUT">PUT</option>
+                                <option value="PATCH">PATCH</option>
                                 <option value="DELETE">DELETE</option>
                             </select>
+                        </div>
+                        <div v-if="nodeConfig.method !== 'GET'">
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Body (JSON)</label>
+                            <textarea v-model="nodeConfig.body" rows="4" placeholder='{"key": "value"}' class="w-full px-3 py-2 border border-gray-300 rounded-md font-mono text-sm"></textarea>
+                        </div>
+                    </template>
+
+                    <!-- CONDITIONS -->
+
+                    <!-- If/Else Condition -->
+                    <template v-if="selectedNode.data.nodeType === 'if_else'">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Field Type</label>
+                            <select v-model="nodeConfig.field_type" class="w-full px-3 py-2 border border-gray-300 rounded-md">
+                                <option value="subscriber">Subscriber Field</option>
+                                <option value="custom">Custom Field</option>
+                                <option value="tag">Has Tag</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Field *</label>
+                            <input v-model="nodeConfig.field" type="text" placeholder="e.g., email, first_name, status" class="w-full px-3 py-2 border border-gray-300 rounded-md" required />
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Operator *</label>
+                            <select v-model="nodeConfig.operator" class="w-full px-3 py-2 border border-gray-300 rounded-md" required>
+                                <option value="equals">Equals</option>
+                                <option value="not_equals">Not Equals</option>
+                                <option value="contains">Contains</option>
+                                <option value="not_contains">Not Contains</option>
+                                <option value="starts_with">Starts With</option>
+                                <option value="ends_with">Ends With</option>
+                                <option value="greater_than">Greater Than</option>
+                                <option value="less_than">Less Than</option>
+                                <option value="is_empty">Is Empty</option>
+                                <option value="is_not_empty">Is Not Empty</option>
+                            </select>
+                        </div>
+                        <div v-if="!['is_empty', 'is_not_empty'].includes(nodeConfig.operator)">
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Value *</label>
+                            <input v-model="nodeConfig.value" type="text" placeholder="Comparison value" class="w-full px-3 py-2 border border-gray-300 rounded-md" required />
+                        </div>
+                        <div class="bg-gray-50 border border-gray-200 rounded-md p-3 text-sm text-gray-600">
+                            <p class="font-medium">Path A (Yes):</p>
+                            <p class="text-xs">Condition is true</p>
+                            <p class="font-medium mt-2">Path B (No):</p>
+                            <p class="text-xs">Condition is false</p>
+                        </div>
+                    </template>
+
+                    <!-- A/B Split Condition -->
+                    <template v-if="selectedNode.data.nodeType === 'ab_split'">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Split Percentage (Path A) *</label>
+                            <input v-model.number="nodeConfig.split_percentage" type="number" min="0" max="100" class="w-full px-3 py-2 border border-gray-300 rounded-md" required />
+                            <p class="text-xs text-gray-500 mt-1">Path B gets {{ 100 - (nodeConfig.split_percentage || 0) }}%</p>
+                        </div>
+                        <div class="bg-gray-50 border border-gray-200 rounded-md p-3 text-sm text-gray-600">
+                            <p class="font-medium">Path A: {{ nodeConfig.split_percentage }}%</p>
+                            <p class="font-medium">Path B: {{ 100 - (nodeConfig.split_percentage || 0) }}%</p>
+                        </div>
+                    </template>
+
+                    <!-- Time Condition -->
+                    <template v-if="selectedNode.data.nodeType === 'time_condition'">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-2">Days of Week</label>
+                            <div class="space-y-2">
+                                <label v-for="day in ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']" :key="day" class="flex items-center gap-2">
+                                    <input type="checkbox" :value="day.toLowerCase()" v-model="nodeConfig.days" />
+                                    <span class="text-sm text-gray-700">{{ day }}</span>
+                                </label>
+                            </div>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Time From *</label>
+                            <input v-model="nodeConfig.time_from" type="time" class="w-full px-3 py-2 border border-gray-300 rounded-md" required />
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">Time To *</label>
+                            <input v-model="nodeConfig.time_to" type="time" class="w-full px-3 py-2 border border-gray-300 rounded-md" required />
+                        </div>
+                        <div class="bg-gray-50 border border-gray-200 rounded-md p-3 text-sm text-gray-600">
+                            <p>Continue only if current time matches these conditions</p>
                         </div>
                     </template>
 

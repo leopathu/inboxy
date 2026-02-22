@@ -43,9 +43,20 @@ class AutomationController extends Controller
             abort(403);
         }
 
+        // Get lists for trigger configuration
+        $lists = $brand->lists()->select('id', 'name')->get();
+        
+        // Get campaigns saved as templates for email actions
+        $templates = $brand->campaigns()
+            ->where('save_as_template', true)
+            ->select('id', 'subject_line', 'from_name', 'from_email', 'message')
+            ->get();
+
         return Inertia::render('Automations/Builder', [
             'brand' => $brand->only('id', 'name', 'brand_logo'),
             'automation' => null,
+            'lists' => $lists,
+            'templates' => $templates,
         ]);
     }
 
@@ -141,9 +152,20 @@ class AutomationController extends Controller
 
         $automation->load(['nodes', 'connections']);
 
+        // Get lists for trigger configuration
+        $lists = $brand->lists()->select('id', 'name')->get();
+        
+        // Get campaigns saved as templates for email actions
+        $templates = $brand->campaigns()
+            ->where('save_as_template', true)
+            ->select('id', 'subject_line', 'from_name', 'from_email', 'message')
+            ->get();
+
         return Inertia::render('Automations/Builder', [
             'brand' => $brand->only('id', 'name', 'brand_logo'),
             'automation' => $automation,
+            'lists' => $lists,
+            'templates' => $templates,
         ]);
     }
 
