@@ -19,6 +19,7 @@ export type ListTab = 'subscribers' | 'custom-fields' | 'subscribe-form'
 export type AppRoute =
   | { kind: 'global'; section: AdminSection }
   | { kind: 'brand'; brandId: number; section: BrandSection }
+  | { kind: 'brand-campaign-new'; brandId: number }
   | {
       kind: 'list'
       brandId: number
@@ -71,6 +72,9 @@ export function buildPath(route: AppRoute): string {
   if (route.kind === 'global') {
     return `/${route.section}`
   }
+  if (route.kind === 'brand-campaign-new') {
+    return `/brands/${route.brandId}/campaigns/new`
+  }
   if (route.kind === 'list-settings') {
     return `/brands/${route.brandId}/lists/${route.listId}/settings`
   }
@@ -89,6 +93,9 @@ export function parsePath(pathname: string): AppRoute {
   if (segments[0] === 'brands' && segments.length >= 2) {
     const brandId = Number(segments[1])
     if (Number.isInteger(brandId) && brandId > 0) {
+      if (segments[2] === 'campaigns' && segments[3] === 'new') {
+        return { kind: 'brand-campaign-new', brandId }
+      }
       if (segments[2] === 'lists' && segments.length >= 4) {
         const listId = Number(segments[3])
         if (Number.isInteger(listId) && listId > 0) {

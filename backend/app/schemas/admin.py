@@ -177,16 +177,62 @@ class BrandUpdate(BrandBase):
     pass
 
 
+class CampaignAttachment(BaseModel):
+    name: str = Field(..., min_length=1, max_length=255)
+    size: int = Field(default=0, ge=0)
+    type: str = Field(default="", max_length=120)
+
+
 class BrandCampaignCreate(BaseModel):
     subject: str = Field(..., min_length=2, max_length=200)
+    from_name: str = Field(default="", max_length=120)
+    from_email: str = Field(default="", max_length=255)
+    reply_to_email: str = Field(default="", max_length=255)
+    query_string: str = Field(default="", max_length=500)
+    attachments: list[CampaignAttachment] = Field(default_factory=list)
+    track_opens: bool = True
+    track_clicks: bool = True
+    save_as_template: bool = False
+    check_broken_links: bool = False
+    body_html: str = Field(default="", max_length=200000)
+    plain_text: str = Field(default="", max_length=100000)
+    list_ids: list[int] = Field(default_factory=list)
+    scheduled_at: str = Field(default="", max_length=64)
     status: CampaignStatus = "draft"
     recipients_count: int = Field(default=0, ge=0, le=100_000_000)
+
+
+class BrandCampaignUpdate(BrandCampaignCreate):
+    pass
+
+
+class CampaignTestSendRequest(BaseModel):
+    test_emails: list[EmailStr] = Field(..., min_length=1, max_length=20)
+
+
+class CampaignTestSendResponse(BaseModel):
+    sent_to: list[str]
+    preview_subject: str
+    message: str
 
 
 class BrandCampaignRead(BaseModel):
     id: int
     brand_id: int
     subject: str
+    from_name: str = ""
+    from_email: str = ""
+    reply_to_email: str = ""
+    query_string: str = ""
+    attachments: list[CampaignAttachment] = Field(default_factory=list)
+    track_opens: bool = True
+    track_clicks: bool = True
+    save_as_template: bool = False
+    check_broken_links: bool = False
+    body_html: str = ""
+    plain_text: str = ""
+    list_ids: list[int] = Field(default_factory=list)
+    scheduled_at: str = ""
     status: CampaignStatus
     recipients_count: int
     open_rate: str
@@ -194,6 +240,14 @@ class BrandCampaignRead(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class BrandCustomFieldRef(BaseModel):
+    list_id: int
+    list_name: str
+    field_name: str
+    field_key: str
+    tag: str
 
 
 class BrandSubscriberCreate(BaseModel):

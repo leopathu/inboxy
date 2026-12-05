@@ -131,10 +131,29 @@ export interface BrandUpdatePayload {
   reset_day_of_month: number | null
 }
 
+export interface CampaignAttachment {
+  name: string
+  size: number
+  type: string
+}
+
 export interface BrandCampaign {
   id: number
   brand_id: number
   subject: string
+  from_name: string
+  from_email: string
+  reply_to_email: string
+  query_string: string
+  attachments: CampaignAttachment[]
+  track_opens: boolean
+  track_clicks: boolean
+  save_as_template: boolean
+  check_broken_links: boolean
+  body_html: string
+  plain_text: string
+  list_ids: number[]
+  scheduled_at: string
   status: CampaignStatus
   recipients_count: number
   open_rate: string
@@ -144,8 +163,35 @@ export interface BrandCampaign {
 
 export interface BrandCampaignCreatePayload {
   subject: string
+  from_name: string
+  from_email: string
+  reply_to_email: string
+  query_string: string
+  attachments: CampaignAttachment[]
+  track_opens: boolean
+  track_clicks: boolean
+  save_as_template: boolean
+  check_broken_links: boolean
+  body_html: string
+  plain_text: string
+  list_ids: number[]
+  scheduled_at: string
   status: CampaignStatus
   recipients_count: number
+}
+
+export interface BrandCustomFieldRef {
+  list_id: number
+  list_name: string
+  field_name: string
+  field_key: string
+  tag: string
+}
+
+export interface CampaignTestSendResponse {
+  sent_to: string[]
+  preview_subject: string
+  message: string
 }
 
 export interface BrandSubscriber {
@@ -426,6 +472,29 @@ export const adminApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  updateBrandCampaign: (
+    id: number,
+    campaignId: number,
+    payload: BrandCampaignCreatePayload
+  ) =>
+    request<BrandCampaign>(`/brands/${id}/campaigns/${campaignId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  testSendBrandCampaign: (
+    id: number,
+    campaignId: number,
+    testEmails: string[]
+  ) =>
+    request<CampaignTestSendResponse>(
+      `/brands/${id}/campaigns/${campaignId}/test-send`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ test_emails: testEmails }),
+      }
+    ),
+  listBrandCustomFields: (id: number) =>
+    request<BrandCustomFieldRef[]>(`/brands/${id}/custom-fields`),
   createBrandSubscriber: (id: number, payload: BrandSubscriberCreatePayload) =>
     request<BrandSubscriber>(`/brands/${id}/subscribers`, {
       method: 'POST',

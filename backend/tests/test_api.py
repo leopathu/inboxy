@@ -287,10 +287,70 @@ def test_brands_listing_creation_and_admin_user_provisioning(client: TestClient)
 
     campaign_resp = client.post(
         f"/api/v1/brands/{created_brand['id']}/campaigns",
-        json={"subject": "Welcome Launch", "status": "sent", "recipients_count": 350},
+        json={
+            "subject": "Welcome Launch",
+            "query_string": "utm_source=inboxy&utm_medium=email",
+            "attachments": [{"name": "brochure.pdf", "size": 42000, "type": "application/pdf"}],
+            "track_opens": True,
+            "track_clicks": False,
+            "save_as_template": True,
+            "check_broken_links": True,
+            "body_html": "<p>Hi [Name,fallback=friend], view [webversion] or [unsubscribe]</p>",
+            "status": "sent",
+            "recipients_count": 350,
+        },
     )
     assert campaign_resp.status_code == 201
-    assert campaign_resp.json()["subject"] == "Welcome Launch"
+    camp = campaign_resp.json()
+    assert camp["subject"] == "Welcome Launch"
+    assert camp["from_name"] == "Northstar Updates"
+    assert camp["from_email"] == "updates@northstar.example"
+    assert camp["reply_to_email"] == "reply@northstar.example"
+    assert camp["query_string"] == "utm_source=inboxy&utm_medium=email"
+    assert camp["attachments"][0]["name"] == "brochure.pdf"
+    assert camp["track_opens"] is True
+    assert camp["track_clicks"] is False
+    assert camp["save_as_template"] is True
+    assert camp["check_broken_links"] is True
+
+    # Draft campaign update + test newsletter send
+    draft_resp = client.post(
+        f"/api/v1/brands/{created_brand['id']}/campaigns",
+        json={
+            "subject": "Step 1 Draft Campaign",
+            "body_html": "<p>Hello [Name,fallback=there]</p>",
+            "status": "draft",
+            "recipients_count": 0,
+        },
+    )
+    assert draft_resp.status_code == 201
+    draft_camp = draft_resp.json()
+    assert draft_camp["status"] == "draft"
+
+    test_send_resp = client.post(
+        f"/api/v1/brands/{created_brand['id']}/campaigns/{draft_camp['id']}/test-send",
+        json={"test_emails": ["qa1@northstar.example", "qa2@northstar.example"]},
+    )
+    assert test_send_resp.status_code == 200
+    assert test_send_resp.json()["sent_to"] == [
+        "qa1@northstar.example",
+        "qa2@northstar.example",
+    ]
+
+    patch_resp = client.patch(
+        f"/api/v1/brands/{created_brand['id']}/campaigns/{draft_camp['id']}",
+        json={
+            "subject": "Step 1 Draft Campaign - Scheduled",
+            "body_html": "<p>Updated [Name,fallback=there]</p>",
+            "status": "scheduled",
+            "scheduled_at": "2027-01-15T09:30",
+            "recipients_count": 120,
+        },
+    )
+    assert patch_resp.status_code == 200
+    assert patch_resp.json()["status"] == "scheduled"
+    assert patch_resp.json()["scheduled_at"] == "2027-01-15T09:30"
+    assert patch_resp.json()["recipients_count"] == 120
 
     sub_resp = client.post(
         f"/api/v1/brands/{created_brand['id']}/subscribers",
@@ -336,6 +396,10 @@ def test_brands_listing_creation_and_admin_user_provisioning(client: TestClient)
     )
     assert cf_resp.status_code == 201
     assert cf_resp.json()["field_key"] == "company"
+
+    brand_cfs_resp = client.get(f"/api/v1/brands/{created_brand['id']}/custom-fields")
+    assert brand_cfs_resp.status_code == 200
+    assert any(item["tag"] == "[Company,fallback=]" for item in brand_cfs_resp.json())
 
     add_sub_resp = client.post(
         f"/api/v1/brands/{created_brand['id']}/lists/{list_id}/subscribers",

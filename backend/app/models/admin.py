@@ -106,10 +106,36 @@ class BrandCampaign(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     brand_id: Mapped[int] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True, nullable=False)
     subject: Mapped[str] = mapped_column(String(200), nullable=False)
+    from_name: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    from_email: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    reply_to_email: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    query_string: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    attachments_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    track_opens: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    track_clicks: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    save_as_template: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    check_broken_links: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    body_html: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    plain_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    list_ids_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    scheduled_at: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="sent", nullable=False)
     recipients_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     open_rate: Mapped[str] = mapped_column(String(16), default="0.0%", nullable=False)
     click_rate: Mapped[str] = mapped_column(String(16), default="0.0%", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class BrandTemplate(Base):
+    """Reusable email template saved from a brand campaign."""
+
+    __tablename__ = "brand_templates"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    brand_id: Mapped[int] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    subject: Mapped[str] = mapped_column(String(200), nullable=False)
+    body_html: Mapped[str] = mapped_column(Text, default="", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
 

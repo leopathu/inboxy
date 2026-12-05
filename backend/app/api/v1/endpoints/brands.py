@@ -13,13 +13,17 @@ from app.models.admin import (
     BrandCampaign,
     BrandList,
     BrandSubscriber,
+    BrandTemplate,
+    ListCustomField,
     User,
     utc_now,
 )
 from app.schemas.admin import (
     BrandCampaignCreate,
     BrandCampaignRead,
+    BrandCampaignUpdate,
     BrandCreate,
+    BrandCustomFieldRef,
     BrandDashboardResponse,
     BrandListCollectionResponse,
     BrandListCreate,
@@ -29,6 +33,9 @@ from app.schemas.admin import (
     BrandSubscriberCreate,
     BrandSubscriberRead,
     BrandUpdate,
+    CampaignAttachment,
+    CampaignTestSendRequest,
+    CampaignTestSendResponse,
     KpiMetric,
     TrafficPoint,
 )
@@ -215,6 +222,45 @@ def serialize_subscriber(sub: BrandSubscriber) -> BrandSubscriberRead:
     )
 
 
+def serialize_campaign(campaign: BrandCampaign) -> BrandCampaignRead:
+    """Serialize a BrandCampaign ORM instance with parsed attachments and list IDs."""
+    try:
+        raw_att = json.loads(campaign.attachments_json or "[]")
+        attachments = [CampaignAttachment(**item) for item in raw_att] if isinstance(raw_att, list) else []
+    except (json.JSONDecodeError, TypeError, ValueError):
+        attachments = []
+
+    try:
+        raw_lists = json.loads(campaign.list_ids_json or "[]")
+        list_ids = [int(i) for i in raw_lists] if isinstance(raw_lists, list) else []
+    except (json.JSONDecodeError, TypeError, ValueError):
+        list_ids = []
+
+    return BrandCampaignRead(
+        id=campaign.id,
+        brand_id=campaign.brand_id,
+        subject=campaign.subject,
+        from_name=campaign.from_name,
+        from_email=campaign.from_email,
+        reply_to_email=campaign.reply_to_email,
+        query_string=campaign.query_string,
+        attachments=attachments,
+        track_opens=campaign.track_opens,
+        track_clicks=campaign.track_clicks,
+        save_as_template=campaign.save_as_template,
+        check_broken_links=campaign.check_broken_links,
+        body_html=campaign.body_html,
+        plain_text=campaign.plain_text,
+        list_ids=list_ids,
+        scheduled_at=campaign.scheduled_at,
+        status=campaign.status,  # type: ignore[arg-type]
+        recipients_count=campaign.recipients_count,
+        open_rate=campaign.open_rate,
+        click_rate=campaign.click_rate,
+        created_at=campaign.created_at,
+    )
+
+
 def serialize_brand_list(item: BrandList, subscribers_count: int) -> BrandListRead:
     """Serialize a BrandList ORM instance with computed subscriber count."""
     return BrandListRead(
@@ -367,7 +413,7 @@ def get_brand_dashboard(brand_id: int, db: Session = Depends(get_db)) -> BrandDa
         brand=brand,
         metrics=metrics,
         traffic=traffic,
-        campaigns=campaigns,
+        campaigns=[serialize_campaign(c) for c in campaigns],
         subscribers=[serialize_subscriber(sub) for sub in subscribers],
         lists=_serialize_brand_lists(brand_id, db),
         recent_activity=recent_activity,
@@ -431,30 +477,231 @@ def create_brand_campaign(
     """Create a campaign inside a brand workspace."""
     brand = _get_brand_or_404(brand_id, db)
     now = utc_now()
+
+    from_name = payload.from_name.strip() or brand.from_name
+    from_email = payload.from_email.strip().lower() or brand.from_email
+    reply_to_email = payload.reply_to_email.strip().lower() or brand.reply_to_email
+
+    recipients_count = payload.recipients_count
+    if payload.list_ids and recipients_count == 0:
+        recipients_count = (
+            db.query(BrandSubscriber)
+            .filter(
+                BrandSubscriber.brand_id == brand.id,
+                BrandSubscriber.list_id.in_(payload.list_ids),
+                BrandSubscriber.status == "active",
+            )
+            .count()
+        )
+
     campaign = BrandCampaign(
         brand_id=brand.id,
         subject=payload.subject.strip(),
+        from_name=from_name,
+        from_email=from_email,
+        reply_to_email=reply_to_email,
+        query_string=payload.query_string.strip(),
+        attachments_json=json.dumps([a.model_dump() for a in payload.attachments]),
+        track_opens=payload.track_opens,
+        track_clicks=payload.track_clicks,
+        save_as_template=payload.save_as_template,
+        check_broken_links=payload.check_broken_links,
+        body_html=payload.body_html,
+        plain_text=payload.plain_text,
+        list_ids_json=json.dumps(payload.list_ids),
+        scheduled_at=payload.scheduled_at.strip(),
         status=payload.status,
-        recipients_count=payload.recipients_count,
+        recipients_count=recipients_count,
         open_rate="42.8%" if payload.status == "sent" else "0.0%",
         click_rate="8.4%" if payload.status == "sent" else "0.0%",
         created_at=now,
     )
     db.add(campaign)
+
+    if payload.save_as_template:
+        db.add(
+            BrandTemplate(
+                brand_id=brand.id,
+                name=campaign.subject,
+                subject=campaign.subject,
+                body_html=campaign.body_html,
+                created_at=now,
+            )
+        )
+
     db.add(
         ActivityLog(
-            actor_name=brand.from_name,
+            actor_name=from_name,
             actor_email=brand.admin_email,
             action=f"Created {payload.status} campaign",
             target=f"{brand.brand_name}: {campaign.subject}",
             status="success",
-            details=f"Recipients={campaign.recipients_count}.",
+            details=f"Recipients={campaign.recipients_count}, opens={campaign.track_opens}, clicks={campaign.track_clicks}.",
             created_at=now,
         )
     )
     db.commit()
     db.refresh(campaign)
-    return campaign
+    return serialize_campaign(campaign)
+
+
+@router.patch("/{brand_id}/campaigns/{campaign_id}", response_model=BrandCampaignRead)
+def update_brand_campaign(
+    brand_id: int,
+    campaign_id: int,
+    payload: BrandCampaignUpdate,
+    db: Session = Depends(get_db),
+) -> BrandCampaignRead:
+    """Update an existing campaign draft, schedule it, or launch it."""
+    brand = _get_brand_or_404(brand_id, db)
+    campaign = (
+        db.query(BrandCampaign)
+        .filter(BrandCampaign.id == campaign_id, BrandCampaign.brand_id == brand.id)
+        .first()
+    )
+    if not campaign:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Campaign not found.")
+
+    now = utc_now()
+    from_name = payload.from_name.strip() or brand.from_name
+    from_email = payload.from_email.strip().lower() or brand.from_email
+    reply_to_email = payload.reply_to_email.strip().lower() or brand.reply_to_email
+
+    recipients_count = payload.recipients_count
+    if payload.list_ids and recipients_count == 0:
+        recipients_count = (
+            db.query(BrandSubscriber)
+            .filter(
+                BrandSubscriber.brand_id == brand.id,
+                BrandSubscriber.list_id.in_(payload.list_ids),
+                BrandSubscriber.status == "active",
+            )
+            .count()
+        )
+
+    was_sent = campaign.status == "sent"
+    campaign.subject = payload.subject.strip()
+    campaign.from_name = from_name
+    campaign.from_email = from_email
+    campaign.reply_to_email = reply_to_email
+    campaign.query_string = payload.query_string.strip()
+    campaign.attachments_json = json.dumps([a.model_dump() for a in payload.attachments])
+    campaign.track_opens = payload.track_opens
+    campaign.track_clicks = payload.track_clicks
+    campaign.save_as_template = payload.save_as_template
+    campaign.check_broken_links = payload.check_broken_links
+    campaign.body_html = payload.body_html
+    campaign.plain_text = payload.plain_text
+    campaign.list_ids_json = json.dumps(payload.list_ids)
+    campaign.scheduled_at = payload.scheduled_at.strip()
+    campaign.status = payload.status
+    campaign.recipients_count = recipients_count
+    if payload.status == "sent" and not was_sent:
+        campaign.open_rate = "42.8%"
+        campaign.click_rate = "8.4%"
+
+    if payload.save_as_template:
+        existing_tpl = (
+            db.query(BrandTemplate)
+            .filter(
+                BrandTemplate.brand_id == brand.id,
+                BrandTemplate.name == campaign.subject,
+            )
+            .first()
+        )
+        if existing_tpl:
+            existing_tpl.subject = campaign.subject
+            existing_tpl.body_html = campaign.body_html
+        else:
+            db.add(
+                BrandTemplate(
+                    brand_id=brand.id,
+                    name=campaign.subject,
+                    subject=campaign.subject,
+                    body_html=campaign.body_html,
+                    created_at=now,
+                )
+            )
+
+    db.add(
+        ActivityLog(
+            actor_name=from_name,
+            actor_email=brand.admin_email,
+            action=f"Updated campaign ({payload.status})",
+            target=f"{brand.brand_name}: {campaign.subject}",
+            status="success",
+            details=f"Recipients={campaign.recipients_count}, scheduled_at={campaign.scheduled_at or 'none'}.",
+            created_at=now,
+        )
+    )
+    db.commit()
+    db.refresh(campaign)
+    return serialize_campaign(campaign)
+
+
+@router.post(
+    "/{brand_id}/campaigns/{campaign_id}/test-send",
+    response_model=CampaignTestSendResponse,
+)
+def test_send_brand_campaign(
+    brand_id: int,
+    campaign_id: int,
+    payload: CampaignTestSendRequest,
+    db: Session = Depends(get_db),
+) -> CampaignTestSendResponse:
+    """Send a test newsletter preview for a saved campaign."""
+    brand = _get_brand_or_404(brand_id, db)
+    campaign = (
+        db.query(BrandCampaign)
+        .filter(BrandCampaign.id == campaign_id, BrandCampaign.brand_id == brand.id)
+        .first()
+    )
+    if not campaign:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Campaign not found.")
+
+    recipients = [str(email).lower() for email in payload.test_emails]
+    db.add(
+        ActivityLog(
+            actor_name=campaign.from_name or brand.from_name,
+            actor_email=brand.admin_email,
+            action="Sent test newsletter",
+            target=f"{brand.brand_name}: {campaign.subject}",
+            status="success",
+            details=f"Test recipients: {', '.join(recipients)}.",
+            created_at=utc_now(),
+        )
+    )
+    db.commit()
+    return CampaignTestSendResponse(
+        sent_to=recipients,
+        preview_subject=campaign.subject,
+        message=f"Test newsletter queued for {', '.join(recipients)}.",
+    )
+
+
+@router.get("/{brand_id}/custom-fields", response_model=list[BrandCustomFieldRef])
+def list_brand_custom_fields(
+    brand_id: int, db: Session = Depends(get_db)
+) -> list[BrandCustomFieldRef]:
+    """Return all custom fields across a brand's lists for personalization tag reference."""
+    _get_brand_or_404(brand_id, db)
+    rows = (
+        db.query(BrandList.id, BrandList.list_name, ListCustomField.field_name, ListCustomField.field_key)
+        .join(ListCustomField, ListCustomField.list_id == BrandList.id)
+        .filter(BrandList.brand_id == brand_id)
+        .order_by(BrandList.list_name.asc(), ListCustomField.field_name.asc())
+        .all()
+    )
+    return [
+        BrandCustomFieldRef(
+            list_id=row[0],
+            list_name=row[1],
+            field_name=row[2],
+            field_key=row[3],
+            tag=f"[{row[2]},fallback=]",
+        )
+        for row in rows
+    ]
 
 
 @router.post(

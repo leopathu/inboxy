@@ -29,6 +29,7 @@ import {
 import { ActivityPage } from '@/pages/activity-page'
 import { BrandDashboardPage } from '@/pages/brand-dashboard-page'
 import { BrandsPage } from '@/pages/brands-page'
+import { CreateCampaignPage } from '@/pages/create-campaign-page'
 import { ListDetailPage } from '@/pages/list-detail-page'
 import { ListSettingsPage } from '@/pages/list-settings-page'
 import { OverviewPage } from '@/pages/overview-page'
@@ -173,7 +174,10 @@ export function App() {
   }, [refreshBootstrapData])
 
   useEffect(() => {
-    if (route.kind === 'list-settings') {
+    if (route.kind === 'brand-campaign-new') {
+      const brandLabel = selectedBrand?.brand_name ?? `Brand #${route.brandId}`
+      document.title = `Create Campaign | ${brandLabel}`
+    } else if (route.kind === 'list-settings') {
       const brandLabel = selectedBrand?.brand_name ?? `Brand #${route.brandId}`
       document.title = `List Settings | ${brandLabel}`
     } else if (route.kind === 'list') {
@@ -219,9 +223,11 @@ export function App() {
   const activeBrandSection: BrandSection =
     route.kind === 'brand'
       ? route.section
-      : route.kind === 'list' || route.kind === 'list-settings'
-        ? 'brand-lists'
-        : 'brand-overview'
+      : route.kind === 'brand-campaign-new'
+        ? 'brand-campaigns'
+        : route.kind === 'list' || route.kind === 'list-settings'
+          ? 'brand-lists'
+          : 'brand-overview'
 
   function handleNavigateGlobal(section: AdminSection) {
     setSelectedBrand(null)
@@ -240,6 +246,7 @@ export function App() {
   function handleNavigateBrand(section: BrandSection) {
     if (
       route.kind === 'brand' ||
+      route.kind === 'brand-campaign-new' ||
       route.kind === 'list' ||
       route.kind === 'list-settings'
     ) {
@@ -317,7 +324,26 @@ export function App() {
           />
 
           <main id="main-content" tabIndex={-1} className="flex-1 p-4 md:p-6">
-            {route.kind === 'list-settings' ? (
+            {route.kind === 'brand-campaign-new' ? (
+              resolvingBrand || !selectedBrand ? (
+                <div className="space-y-4">
+                  <Skeleton className="h-8 w-56" />
+                  <Skeleton className="h-[420px] w-full rounded-xl" />
+                </div>
+              ) : (
+                <CreateCampaignPage
+                  brand={selectedBrand}
+                  onBackToCampaigns={() =>
+                    handleNavigateBrand('brand-campaigns')
+                  }
+                  onOpenLists={() => handleNavigateBrand('brand-lists')}
+                  onCreated={() => {
+                    handleNavigateBrand('brand-campaigns')
+                    void refreshBootstrapData()
+                  }}
+                />
+              )
+            ) : route.kind === 'list-settings' ? (
               <ListSettingsPage
                 brandId={route.brandId}
                 listId={route.listId}
@@ -370,6 +396,12 @@ export function App() {
                   brand={selectedBrand}
                   activeSection={activeBrandSection}
                   onNavigateSection={handleNavigateBrand}
+                  onCreateCampaign={() =>
+                    navigate({
+                      kind: 'brand-campaign-new',
+                      brandId: selectedBrand.id,
+                    })
+                  }
                   onSelectList={handleSelectList}
                   onBrandUpdated={(updated) => {
                     setSelectedBrand(updated)

@@ -91,6 +91,71 @@ def _ensure_sqlite_columns() -> None:
             "goodbye_message",
             "ALTER TABLE brand_lists ADD COLUMN goodbye_message TEXT NOT NULL DEFAULT ''",
         ),
+        (
+            "brand_campaigns",
+            "from_name",
+            "ALTER TABLE brand_campaigns ADD COLUMN from_name VARCHAR(120) NOT NULL DEFAULT ''",
+        ),
+        (
+            "brand_campaigns",
+            "from_email",
+            "ALTER TABLE brand_campaigns ADD COLUMN from_email VARCHAR(255) NOT NULL DEFAULT ''",
+        ),
+        (
+            "brand_campaigns",
+            "reply_to_email",
+            "ALTER TABLE brand_campaigns ADD COLUMN reply_to_email VARCHAR(255) NOT NULL DEFAULT ''",
+        ),
+        (
+            "brand_campaigns",
+            "query_string",
+            "ALTER TABLE brand_campaigns ADD COLUMN query_string VARCHAR(500) NOT NULL DEFAULT ''",
+        ),
+        (
+            "brand_campaigns",
+            "attachments_json",
+            "ALTER TABLE brand_campaigns ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]'",
+        ),
+        (
+            "brand_campaigns",
+            "track_opens",
+            "ALTER TABLE brand_campaigns ADD COLUMN track_opens BOOLEAN NOT NULL DEFAULT 1",
+        ),
+        (
+            "brand_campaigns",
+            "track_clicks",
+            "ALTER TABLE brand_campaigns ADD COLUMN track_clicks BOOLEAN NOT NULL DEFAULT 1",
+        ),
+        (
+            "brand_campaigns",
+            "save_as_template",
+            "ALTER TABLE brand_campaigns ADD COLUMN save_as_template BOOLEAN NOT NULL DEFAULT 0",
+        ),
+        (
+            "brand_campaigns",
+            "check_broken_links",
+            "ALTER TABLE brand_campaigns ADD COLUMN check_broken_links BOOLEAN NOT NULL DEFAULT 0",
+        ),
+        (
+            "brand_campaigns",
+            "body_html",
+            "ALTER TABLE brand_campaigns ADD COLUMN body_html TEXT NOT NULL DEFAULT ''",
+        ),
+        (
+            "brand_campaigns",
+            "plain_text",
+            "ALTER TABLE brand_campaigns ADD COLUMN plain_text TEXT NOT NULL DEFAULT ''",
+        ),
+        (
+            "brand_campaigns",
+            "list_ids_json",
+            "ALTER TABLE brand_campaigns ADD COLUMN list_ids_json TEXT NOT NULL DEFAULT '[]'",
+        ),
+        (
+            "brand_campaigns",
+            "scheduled_at",
+            "ALTER TABLE brand_campaigns ADD COLUMN scheduled_at VARCHAR(64) NOT NULL DEFAULT ''",
+        ),
     ]
     with engine.begin() as conn:
         for table, column, ddl in migrations:

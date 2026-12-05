@@ -71,12 +71,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   adminApi,
   type Brand,
-  type BrandCampaignCreatePayload,
   type BrandDashboardResponse,
   type BrandList,
   type BrandSubscriberCreatePayload,
   type BrandUpdatePayload,
-  type CampaignStatus,
   type SubscriberStatus,
 } from '@/lib/api'
 
@@ -84,6 +82,7 @@ interface BrandDashboardPageProps {
   brand: Brand
   activeSection: BrandSection
   onNavigateSection: (section: BrandSection) => void
+  onCreateCampaign: () => void
   onSelectList: (list: BrandList) => void
   onBrandUpdated: (updated: Brand) => void
 }
@@ -121,6 +120,7 @@ export function BrandDashboardPage({
   brand,
   activeSection,
   onNavigateSection,
+  onCreateCampaign,
   onSelectList,
   onBrandUpdated,
 }: BrandDashboardPageProps) {
@@ -128,16 +128,6 @@ export function BrandDashboardPage({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [trafficTab, setTrafficTab] = useState<'chart' | 'table'>('chart')
-
-  // Campaign dialog state
-  const [campaignOpen, setCampaignOpen] = useState(false)
-  const [campaignForm, setCampaignForm] = useState<BrandCampaignCreatePayload>({
-    subject: '',
-    status: 'draft',
-    recipients_count: 250,
-  })
-  const [campaignSubmitting, setCampaignSubmitting] = useState(false)
-  const [campaignError, setCampaignError] = useState<string | null>(null)
 
   // Subscriber dialog state
   const [subscriberOpen, setSubscriberOpen] = useState(false)
@@ -167,9 +157,6 @@ export function BrandDashboardPage({
   const [settingsMessage, setSettingsMessage] = useState<string | null>(null)
   const [settingsError, setSettingsError] = useState<string | null>(null)
 
-  const campaignSubjectId = useId()
-  const campaignStatusId = useId()
-  const campaignRecipientsId = useId()
   const subNameId = useId()
   const subEmailId = useId()
   const subMobileId = useId()
@@ -239,24 +226,6 @@ export function BrandDashboardPage({
       ignore = true
     }
   }, [brand])
-
-  async function handleCreateCampaign(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setCampaignError(null)
-    setCampaignSubmitting(true)
-    try {
-      await adminApi.createBrandCampaign(brand.id, campaignForm)
-      setCampaignOpen(false)
-      setCampaignForm({ subject: '', status: 'draft', recipients_count: 250 })
-      await reloadBrandDashboard()
-    } catch (err) {
-      setCampaignError(
-        err instanceof Error ? err.message : 'Unable to create campaign'
-      )
-    } finally {
-      setCampaignSubmitting(false)
-    }
-  }
 
   async function handleCreateSubscriber(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -383,7 +352,7 @@ export function BrandDashboardPage({
             <UserPlus className="size-4" aria-hidden="true" />
             <span>Add Subscriber</span>
           </Button>
-          <Button type="button" size="sm" onClick={() => setCampaignOpen(true)}>
+          <Button type="button" size="sm" onClick={onCreateCampaign}>
             <Plus className="size-4" aria-hidden="true" />
             <span>New Campaign</span>
           </Button>
@@ -648,7 +617,7 @@ export function BrandDashboardPage({
             <Button
               type="button"
               size="sm"
-              onClick={() => setCampaignOpen(true)}
+              onClick={onCreateCampaign}
             >
               <Mail className="size-4" aria-hidden="true" />
               <span>Create Campaign</span>
@@ -1089,96 +1058,6 @@ export function BrandDashboardPage({
           </form>
         </Card>
       )}
-
-      {/* New Campaign Dialog */}
-      <Dialog open={campaignOpen} onOpenChange={setCampaignOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>New Campaign for {activeBrand.brand_name}</DialogTitle>
-            <DialogDescription>
-              Schedule or send a campaign from {activeBrand.from_email}.
-            </DialogDescription>
-          </DialogHeader>
-          <form
-            onSubmit={(e) => void handleCreateCampaign(e)}
-            className="space-y-4"
-          >
-            {campaignError && (
-              <Alert variant="destructive">
-                <AlertDescription>{campaignError}</AlertDescription>
-              </Alert>
-            )}
-            <div className="space-y-1.5">
-              <Label htmlFor={campaignSubjectId}>Subject</Label>
-              <Input
-                id={campaignSubjectId}
-                required
-                minLength={2}
-                value={campaignForm.subject}
-                onChange={(e) =>
-                  setCampaignForm((prev) => ({
-                    ...prev,
-                    subject: e.target.value,
-                  }))
-                }
-                placeholder="Product Update — December"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor={campaignStatusId}>Status</Label>
-                <Select
-                  value={campaignForm.status}
-                  onValueChange={(value) => {
-                    if (value) {
-                      setCampaignForm((prev) => ({
-                        ...prev,
-                        status: value as CampaignStatus,
-                      }))
-                    }
-                  }}
-                >
-                  <SelectTrigger id={campaignStatusId} className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="draft">Draft</SelectItem>
-                    <SelectItem value="scheduled">Scheduled</SelectItem>
-                    <SelectItem value="sent">Sent</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor={campaignRecipientsId}>Recipients</Label>
-                <Input
-                  id={campaignRecipientsId}
-                  type="number"
-                  min={0}
-                  value={campaignForm.recipients_count}
-                  onChange={(e) =>
-                    setCampaignForm((prev) => ({
-                      ...prev,
-                      recipients_count: Number(e.target.value) || 0,
-                    }))
-                  }
-                />
-              </div>
-            </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setCampaignOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" disabled={campaignSubmitting}>
-                {campaignSubmitting ? 'Creating...' : 'Create Campaign'}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
 
       {/* Add Subscriber Dialog */}
       <Dialog open={subscriberOpen} onOpenChange={setSubscriberOpen}>
