@@ -1,0 +1,492 @@
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app.db.database import Base, get_db
+from app.db.seed import seed_database
+from app.main import create_app
+
+
+@pytest.fixture()
+def client(tmp_path: Path):
+    db_file = tmp_path / "test_admin.db"
+    engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    with TestingSessionLocal() as db:
+        seed_database(db)
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app = create_app()
+    app.dependency_overrides[get_db] = override_get_db
+
+    with TestClient(app) as test_client:
+        yield test_client
+
+
+def test_health(client: TestClient) -> None:
+    response = client.get("/api/v1/health")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "ok"
+
+
+def test_dashboard_overview(client: TestClient) -> None:
+    response = client.get("/api/v1/dashboard/overview")
+    assert response.status_code == 200
+    payload = response.json()
+    assert len(payload["metrics"]) == 4
+    assert len(payload["traffic"]) == 14
+    assert len(payload["recent_activity"]) >= 1
+    assert payload["role_breakdown"]["admin"] >= 1
+
+
+def test_users_crud_and_filtering(client: TestClient) -> None:
+    list_resp = client.get("/api/v1/users")
+    assert list_resp.status_code == 200
+    initial_total = list_resp.json()["total"]
+    assert initial_total >= 5
+
+    create_resp = client.post(
+        "/api/v1/users",
+        json={
+            "name": "Elena Rostova",
+            "email": "elena.rostova@inboxy.dev",
+            "role": "editor",
+            "status": "active",
+            "department": "Engineering",
+        },
+    )
+    assert create_resp.status_code == 201
+    created = create_resp.json()
+    user_id = created["id"]
+
+    duplicate_resp = client.post(
+        "/api/v1/users",
+        json={
+            "name": "Elena Duplicate",
+            "email": "elena.rostova@inboxy.dev",
+            "role": "viewer",
+            "status": "invited",
+            "department": "Engineering",
+        },
+    )
+    assert duplicate_resp.status_code == 409
+
+    filtered = client.get("/api/v1/users", params={"search": "Elena", "role": "editor"})
+    assert filtered.status_code == 200
+    assert filtered.json()["total"] == 1
+
+    patch_resp = client.patch(
+        f"/api/v1/users/{user_id}",
+        json={"role": "admin", "status": "suspended"},
+    )
+    assert patch_resp.status_code == 200
+    assert patch_resp.json()["role"] == "admin"
+    assert patch_resp.json()["status"] == "suspended"
+
+    delete_resp = client.delete(f"/api/v1/users/{user_id}")
+    assert delete_resp.status_code == 204
+
+    after_resp = client.get("/api/v1/users")
+    assert after_resp.json()["total"] == initial_total
+
+
+def test_activity_and_settings(client: TestClient) -> None:
+    activity_resp = client.get("/api/v1/activity", params={"status": "warning"})
+    assert activity_resp.status_code == 200
+    assert activity_resp.json()["total"] >= 1
+
+    settings_resp = client.get("/api/v1/settings")
+    assert settings_resp.status_code == 200
+    assert settings_resp.json()["workspace_name"] == "Inboxy Cloud"
+
+    update_resp = client.put(
+        "/api/v1/settings",
+        json={
+            "workspace_name": "Inboxy Enterprise",
+            "support_email": "security@inboxy.dev",
+            "maintenance_mode": True,
+            "require_mfa": True,
+            "audit_retention_days": 180,
+        },
+    )
+    assert update_resp.status_code == 200
+    updated = update_resp.json()
+    assert updated["workspace_name"] == "Inboxy Enterprise"
+    assert updated["maintenance_mode"] is True
+    assert updated["audit_retention_days"] == 180
+
+
+def test_system_settings_and_api_key_rotation(client: TestClient) -> None:
+    get_resp = client.get("/api/v1/system-settings")
+    assert get_resp.status_code == 200
+    initial = get_resp.json()
+    assert initial["company"] == "Inboxy Inc."
+    assert initial["name"] == "Maya Lin"
+    assert initial["email"] == "maya.lin@inboxy.dev"
+    assert initial["has_password"] is True
+    assert "password_hash" not in initial
+    assert initial["timezone"] == "America/New_York"
+    assert initial["api_key"].startswith("inbx_live_")
+
+    invalid_tz_resp = client.put(
+        "/api/v1/system-settings",
+        json={
+            "company": "Acme Corp",
+            "name": "Alex Rivera",
+            "email": "alex@acme.example",
+            "password": "NewStrongPassword!1",
+            "timezone": "Mars/Olympus_Mons",
+            "api_key": initial["api_key"],
+        },
+    )
+    assert invalid_tz_resp.status_code == 422
+
+    short_pw_resp = client.put(
+        "/api/v1/system-settings",
+        json={
+            "company": "Acme Corp",
+            "name": "Alex Rivera",
+            "email": "alex@acme.example",
+            "password": "short",
+            "timezone": "Asia/Kolkata",
+            "api_key": initial["api_key"],
+        },
+    )
+    assert short_pw_resp.status_code == 422
+
+    update_resp = client.put(
+        "/api/v1/system-settings",
+        json={
+            "company": "Acme Corp",
+            "name": "Alex Rivera",
+            "email": "alex@acme.example",
+            "password": "NewStrongPassword!1",
+            "timezone": "Asia/Kolkata",
+            "api_key": "inbx_live_custom_key_123456",
+        },
+    )
+    assert update_resp.status_code == 200
+    updated = update_resp.json()
+    assert updated["company"] == "Acme Corp"
+    assert updated["name"] == "Alex Rivera"
+    assert updated["email"] == "alex@acme.example"
+    assert updated["has_password"] is True
+    assert "password" not in updated
+    assert updated["timezone"] == "Asia/Kolkata"
+    assert updated["api_key"] == "inbx_live_custom_key_123456"
+
+    rotate_resp = client.post("/api/v1/system-settings/rotate-api-key")
+    assert rotate_resp.status_code == 200
+    rotated = rotate_resp.json()
+    assert rotated["api_key"].startswith("inbx_live_")
+    assert rotated["api_key"] != "inbx_live_custom_key_123456"
+
+
+def test_brands_listing_creation_and_admin_user_provisioning(client: TestClient) -> None:
+    list_resp = client.get("/api/v1/brands")
+    assert list_resp.status_code == 200
+    initial_brands = list_resp.json()["total"]
+    assert initial_brands >= 2
+
+    # Missing limit for monthly should fail validation
+    bad_monthly = client.post(
+        "/api/v1/brands",
+        json={
+            "brand_name": "Northstar Mail",
+            "from_name": "Northstar",
+            "from_email": "hello@northstar.example",
+            "reply_to_email": "support@northstar.example",
+            "brand_logo": "",
+            "sending_limit_type": "monthly",
+            "sending_limit": 50000,
+            "reset_day_of_month": None,
+            "admin_email": "admin@northstar.example",
+            "admin_password": "StrongPassword!99",
+        },
+    )
+    assert bad_monthly.status_code == 422
+
+    # Create brand with Monthly Limit + brand admin account
+    create_resp = client.post(
+        "/api/v1/brands",
+        json={
+            "brand_name": "Northstar Mail",
+            "from_name": "Northstar Updates",
+            "from_email": "updates@northstar.example",
+            "reply_to_email": "reply@northstar.example",
+            "brand_logo": "https://cdn.northstar.example/logo.png",
+            "sending_limit_type": "monthly",
+            "sending_limit": 50000,
+            "reset_day_of_month": 15,
+            "admin_email": "brand.admin@northstar.example",
+            "admin_password": "StrongPassword!99",
+        },
+    )
+    assert create_resp.status_code == 201
+    created_brand = create_resp.json()
+    assert created_brand["brand_name"] == "Northstar Mail"
+    assert created_brand["sending_limit_type"] == "monthly"
+    assert created_brand["sending_limit"] == 50000
+    assert created_brand["reset_day_of_month"] == 15
+    assert created_brand["admin_email"] == "brand.admin@northstar.example"
+    assert created_brand["admin_user_id"] > 0
+
+    # Verify brand admin user account was created in Users
+    users_resp = client.get("/api/v1/users", params={"search": "brand.admin@northstar.example"})
+    assert users_resp.status_code == 200
+    matched_users = users_resp.json()["items"]
+    assert len(matched_users) == 1
+    assert matched_users[0]["id"] == created_brand["admin_user_id"]
+    assert matched_users[0]["role"] == "admin"
+    assert matched_users[0]["status"] == "active"
+    assert matched_users[0]["department"] == "Northstar Mail"
+
+    # Duplicate admin email should return 409
+    dup_admin = client.post(
+        "/api/v1/brands",
+        json={
+            "brand_name": "Another Brand",
+            "from_name": "Another",
+            "from_email": "hi@another.example",
+            "reply_to_email": "reply@another.example",
+            "brand_logo": "",
+            "sending_limit_type": "no_limit",
+            "admin_email": "brand.admin@northstar.example",
+            "admin_password": "StrongPassword!99",
+        },
+    )
+    assert dup_admin.status_code == 409
+
+    # Search filter and brand workspace endpoints
+    search_resp = client.get("/api/v1/brands", params={"search": "Northstar"})
+    assert search_resp.status_code == 200
+    assert search_resp.json()["total"] == 1
+
+    dash_resp = client.get(f"/api/v1/brands/{created_brand['id']}/dashboard")
+    assert dash_resp.status_code == 200
+    dash = dash_resp.json()
+    assert dash["brand"]["brand_name"] == "Northstar Mail"
+    assert len(dash["metrics"]) == 4
+    assert len(dash["traffic"]) == 14
+
+    get_brand_resp = client.get(f"/api/v1/brands/{created_brand['id']}")
+    assert get_brand_resp.status_code == 200
+    assert get_brand_resp.json()["id"] == created_brand["id"]
+
+    campaign_resp = client.post(
+        f"/api/v1/brands/{created_brand['id']}/campaigns",
+        json={"subject": "Welcome Launch", "status": "sent", "recipients_count": 350},
+    )
+    assert campaign_resp.status_code == 201
+    assert campaign_resp.json()["subject"] == "Welcome Launch"
+
+    sub_resp = client.post(
+        f"/api/v1/brands/{created_brand['id']}/subscribers",
+        json={
+            "name": "Jordan Lee",
+            "email": "jordan@northstar.example",
+            "mobile": "+1-555-0102",
+            "list_name": "Launch",
+            "status": "active",
+        },
+    )
+    assert sub_resp.status_code == 201
+    assert sub_resp.json()["email"] == "jordan@northstar.example"
+    assert sub_resp.json()["mobile"] == "+1-555-0102"
+    assert sub_resp.json()["status"] == "active"
+
+    # Lists CRUD under brand
+    create_list_resp = client.post(
+        f"/api/v1/brands/{created_brand['id']}/lists",
+        json={"list_name": "Launch", "opt_in_type": "double"},
+    )
+    assert create_list_resp.status_code == 201
+    created_list = create_list_resp.json()
+    assert created_list["list_name"] == "Launch"
+    assert created_list["opt_in_type"] == "double"
+
+    dup_list_resp = client.post(
+        f"/api/v1/brands/{created_brand['id']}/lists",
+        json={"list_name": "launch", "opt_in_type": "single"},
+    )
+    assert dup_list_resp.status_code == 409
+
+    lists_resp = client.get(f"/api/v1/brands/{created_brand['id']}/lists")
+    assert lists_resp.status_code == 200
+    assert lists_resp.json()["total"] == 1
+    assert lists_resp.json()["items"][0]["subscribers_count"] == 1
+
+    # List detail, custom fields, bulk import, mass unsubscribe, export, autoresponders, segments, settings
+    list_id = created_list["id"]
+    cf_resp = client.post(
+        f"/api/v1/brands/{created_brand['id']}/lists/{list_id}/custom-fields",
+        json={"field_name": "Company", "field_type": "text", "required": False},
+    )
+    assert cf_resp.status_code == 201
+    assert cf_resp.json()["field_key"] == "company"
+
+    add_sub_resp = client.post(
+        f"/api/v1/brands/{created_brand['id']}/lists/{list_id}/subscribers",
+        json={
+            "name": "Priya Nair",
+            "email": "priya@northstar.example",
+            "mobile": "+91-9876543210",
+            "status": "active",
+            "custom_fields": {"company": "Acme"},
+        },
+    )
+    assert add_sub_resp.status_code == 201
+    priya_id = add_sub_resp.json()["id"]
+
+    import_resp = client.post(
+        f"/api/v1/brands/{created_brand['id']}/lists/{list_id}/subscribers/bulk-import",
+        json={
+            "csv_text": (
+                "name,email,mobile,status,company\n"
+                "Liam Ortiz,liam@northstar.example,+1-555-0190,bounced,Orbit\n"
+                "Ava Cho,ava@northstar.example,+1-555-0191,spam,Nova\n"
+            )
+        },
+    )
+    assert import_resp.status_code == 200
+    assert import_resp.json()["imported"] == 2
+
+    # Subscribe form under double opt-in creates unconfirmed
+    form_sub_resp = client.post(
+        f"/api/v1/brands/{created_brand['id']}/lists/{list_id}/subscribe",
+        json={"name": "Form User", "email": "form@northstar.example", "mobile": "+1-555-0199"},
+    )
+    assert form_sub_resp.status_code == 201
+    assert form_sub_resp.json()["status"] == "unconfirmed"
+
+    # Autoresponder + Segment + Detail analytics
+    ar_resp = client.post(
+        f"/api/v1/brands/{created_brand['id']}/lists/{list_id}/autoresponders",
+        json={
+            "name": "Day 1 Followup",
+            "trigger_type": "drip_delay",
+            "delay_hours": 24,
+            "subject": "Checking in",
+            "body": "Hello!",
+        },
+    )
+    assert ar_resp.status_code == 201
+
+    seg_resp = client.post(
+        f"/api/v1/brands/{created_brand['id']}/lists/{list_id}/segments",
+        json={
+            "name": "Acme Active",
+            "match_type": "all",
+            "conditions": [{"field": "company", "operator": "equals", "value": "Acme"}],
+        },
+    )
+    assert seg_resp.status_code == 201
+    assert seg_resp.json()["matching_count"] == 1
+
+    detail_resp = client.get(
+        f"/api/v1/brands/{created_brand['id']}/lists/{list_id}",
+        params={"status": "bounced"},
+    )
+    assert detail_resp.status_code == 200
+    detail = detail_resp.json()
+    assert len(detail["subscribers"]) == 1
+    assert detail["status_breakdown"]["active"] >= 1
+    assert detail["status_breakdown"]["bounced"] == 1
+    assert detail["status_breakdown"]["spam"] == 1
+    assert detail["status_breakdown"]["unconfirmed"] == 1
+    assert len(detail["daily_growth"]) == 14
+
+    # Mass unsubscribe & export & bulk delete
+    unsub_resp = client.post(
+        f"/api/v1/brands/{created_brand['id']}/lists/{list_id}/subscribers/mass-unsubscribe",
+        json={"subscriber_ids": [priya_id]},
+    )
+    assert unsub_resp.status_code == 200
+    assert unsub_resp.json()["updated_count"] == 1
+
+    export_resp = client.get(
+        f"/api/v1/brands/{created_brand['id']}/lists/{list_id}/subscribers/export"
+    )
+    assert export_resp.status_code == 200
+    assert "priya@northstar.example" in export_resp.text
+    assert "Company" in export_resp.text
+
+    filtered_export_resp = client.get(
+        f"/api/v1/brands/{created_brand['id']}/lists/{list_id}/subscribers/export",
+        params={"status": "bounced"},
+    )
+    assert filtered_export_resp.status_code == 200
+    assert "liam@northstar.example" in filtered_export_resp.text
+    assert "priya@northstar.example" not in filtered_export_resp.text
+    assert "ava@northstar.example" not in filtered_export_resp.text
+
+    del_sub_resp = client.post(
+        f"/api/v1/brands/{created_brand['id']}/lists/{list_id}/subscribers/bulk-delete",
+        json={"subscriber_ids": [priya_id]},
+    )
+    assert del_sub_resp.status_code == 200
+    assert del_sub_resp.json()["deleted_count"] == 1
+
+    patch_list_resp = client.patch(
+        f"/api/v1/brands/{created_brand['id']}/lists/{list_id}",
+        json={
+            "list_name": "Launch VIP",
+            "opt_in_type": "single",
+            "subscribe_form_title": "Join Launch VIP",
+            "subscribe_form_description": "Early access.",
+            "confirmation_redirect_url": "https://northstar.example/welcome",
+            "unsubscribe_redirect_url": "",
+            "send_thank_you_email": True,
+            "thank_you_subject": "Welcome [Name] to [ListName]",
+            "thank_you_message": "<p>Thanks [Name]!</p>",
+            "double_opt_in_subject": "Confirm [ListName]",
+            "double_opt_in_message": "<p>Click [ConfirmationLink]</p>",
+            "send_unsubscribe_email": False,
+            "goodbye_subject": "Goodbye [Name]",
+            "goodbye_message": "<p>Sorry to see you go.</p>",
+        },
+    )
+    assert patch_list_resp.status_code == 200
+    patched_list = patch_list_resp.json()
+    assert patched_list["list_name"] == "Launch VIP"
+    assert patched_list["send_thank_you_email"] is True
+    assert patched_list["thank_you_subject"] == "Welcome [Name] to [ListName]"
+    assert patched_list["double_opt_in_message"] == "<p>Click [ConfirmationLink]</p>"
+    assert patched_list["send_unsubscribe_email"] is False
+    assert patched_list["goodbye_subject"] == "Goodbye [Name]"
+
+    del_list_resp = client.delete(
+        f"/api/v1/brands/{created_brand['id']}/lists/{list_id}"
+    )
+    assert del_list_resp.status_code == 204
+
+    patch_brand_resp = client.patch(
+        f"/api/v1/brands/{created_brand['id']}",
+        json={
+            "brand_name": "Northstar Mail Pro",
+            "from_name": "Northstar Pro",
+            "from_email": "pro@northstar.example",
+            "reply_to_email": "help@northstar.example",
+            "brand_logo": "",
+            "sending_limit_type": "daily",
+            "sending_limit": 2500,
+        },
+    )
+    assert patch_brand_resp.status_code == 200
+    assert patch_brand_resp.json()["brand_name"] == "Northstar Mail Pro"
+    assert patch_brand_resp.json()["sending_limit_type"] == "daily"
+
+    delete_resp = client.delete(f"/api/v1/brands/{created_brand['id']}")
+    assert delete_resp.status_code == 204

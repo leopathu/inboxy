@@ -1,0 +1,213 @@
+from datetime import datetime, timezone
+
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.templates import (
+    DEFAULT_DOUBLE_OPT_IN_MESSAGE,
+    DEFAULT_DOUBLE_OPT_IN_SUBJECT,
+    DEFAULT_GOODBYE_MESSAGE,
+    DEFAULT_GOODBYE_SUBJECT,
+    DEFAULT_THANK_YOU_MESSAGE,
+    DEFAULT_THANK_YOU_SUBJECT,
+)
+from app.db.database import Base
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class User(Base):
+    """Admin portal user account."""
+
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
+    role: Mapped[str] = mapped_column(String(32), default="viewer", nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="active", nullable=False)
+    department: Mapped[str] = mapped_column(String(80), default="Operations", nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    last_active: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class ActivityLog(Base):
+    """Audit trail entry for administrative actions."""
+
+    __tablename__ = "activity_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    actor_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    actor_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    action: Mapped[str] = mapped_column(String(120), nullable=False)
+    target: Mapped[str] = mapped_column(String(200), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="success", nullable=False)
+    details: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class WorkspaceSetting(Base):
+    """Singleton workspace configuration for the admin portal."""
+
+    __tablename__ = "workspace_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    workspace_name: Mapped[str] = mapped_column(String(120), default="Inboxy Cloud", nullable=False)
+    support_email: Mapped[str] = mapped_column(String(255), default="ops@inboxy.dev", nullable=False)
+    maintenance_mode: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    require_mfa: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    audit_retention_days: Mapped[int] = mapped_column(Integer, default=90, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+
+class SystemSetting(Base):
+    """Singleton system profile, timezone, and API key settings."""
+
+    __tablename__ = "system_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    company: Mapped[str] = mapped_column(String(120), default="Inboxy Inc.", nullable=False)
+    name: Mapped[str] = mapped_column(String(120), default="Maya Lin", nullable=False)
+    email: Mapped[str] = mapped_column(String(255), default="maya.lin@inboxy.dev", nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    timezone: Mapped[str] = mapped_column(String(64), default="UTC", nullable=False)
+    api_key: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+
+class Brand(Base):
+    """Tenant brand sender configuration and linked brand admin account."""
+
+    __tablename__ = "brands"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    brand_name: Mapped[str] = mapped_column(String(120), unique=True, index=True, nullable=False)
+    from_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    from_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    reply_to_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    brand_logo: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    sending_limit_type: Mapped[str] = mapped_column(String(32), default="no_limit", nullable=False)
+    sending_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reset_day_of_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    admin_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    admin_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+
+class BrandCampaign(Base):
+    """Email campaign belonging to a specific brand."""
+
+    __tablename__ = "brand_campaigns"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    brand_id: Mapped[int] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True, nullable=False)
+    subject: Mapped[str] = mapped_column(String(200), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="sent", nullable=False)
+    recipients_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    open_rate: Mapped[str] = mapped_column(String(16), default="0.0%", nullable=False)
+    click_rate: Mapped[str] = mapped_column(String(16), default="0.0%", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class BrandSubscriber(Base):
+    """Subscriber belonging to a specific brand and optional mailing list."""
+
+    __tablename__ = "brand_subscribers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    brand_id: Mapped[int] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True, nullable=False)
+    list_id: Mapped[int | None] = mapped_column(ForeignKey("brand_lists.id", ondelete="CASCADE"), index=True, nullable=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    email: Mapped[str] = mapped_column(String(255), nullable=False)
+    mobile: Mapped[str] = mapped_column(String(40), default="", nullable=False)
+    list_name: Mapped[str] = mapped_column(String(80), default="General", nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="active", nullable=False)
+    custom_fields_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    subscribed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class BrandList(Base):
+    """Subscriber mailing list belonging to a specific brand."""
+
+    __tablename__ = "brand_lists"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    brand_id: Mapped[int] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True, nullable=False)
+    list_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    opt_in_type: Mapped[str] = mapped_column(String(32), default="single", nullable=False)
+    subscribe_form_title: Mapped[str] = mapped_column(String(160), default="Subscribe to updates", nullable=False)
+    subscribe_form_description: Mapped[str] = mapped_column(
+        Text, default="Enter your details below to join this mailing list.", nullable=False
+    )
+    confirmation_redirect_url: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    unsubscribe_redirect_url: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    send_thank_you_email: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    thank_you_subject: Mapped[str] = mapped_column(
+        String(200), default=DEFAULT_THANK_YOU_SUBJECT, nullable=False
+    )
+    thank_you_message: Mapped[str] = mapped_column(
+        Text, default=DEFAULT_THANK_YOU_MESSAGE, nullable=False
+    )
+    double_opt_in_subject: Mapped[str] = mapped_column(
+        String(200), default=DEFAULT_DOUBLE_OPT_IN_SUBJECT, nullable=False
+    )
+    double_opt_in_message: Mapped[str] = mapped_column(
+        Text, default=DEFAULT_DOUBLE_OPT_IN_MESSAGE, nullable=False
+    )
+    send_unsubscribe_email: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    goodbye_subject: Mapped[str] = mapped_column(
+        String(200), default=DEFAULT_GOODBYE_SUBJECT, nullable=False
+    )
+    goodbye_message: Mapped[str] = mapped_column(
+        Text, default=DEFAULT_GOODBYE_MESSAGE, nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+
+class ListCustomField(Base):
+    """Custom subscriber attribute definition scoped to a mailing list."""
+
+    __tablename__ = "list_custom_fields"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    list_id: Mapped[int] = mapped_column(ForeignKey("brand_lists.id", ondelete="CASCADE"), index=True, nullable=False)
+    field_name: Mapped[str] = mapped_column(String(80), nullable=False)
+    field_key: Mapped[str] = mapped_column(String(80), nullable=False)
+    field_type: Mapped[str] = mapped_column(String(32), default="text", nullable=False)
+    required: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class ListAutoresponder(Base):
+    """Automated follow-up email rule for a mailing list."""
+
+    __tablename__ = "list_autoresponders"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    list_id: Mapped[int] = mapped_column(ForeignKey("brand_lists.id", ondelete="CASCADE"), index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    trigger_type: Mapped[str] = mapped_column(String(32), default="on_subscribe", nullable=False)
+    delay_hours: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    subject: Mapped[str] = mapped_column(String(200), nullable=False)
+    body: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    sent_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class ListSegment(Base):
+    """Saved subscriber filter segment scoped to a mailing list."""
+
+    __tablename__ = "list_segments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    list_id: Mapped[int] = mapped_column(ForeignKey("brand_lists.id", ondelete="CASCADE"), index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    match_type: Mapped[str] = mapped_column(String(16), default="all", nullable=False)
+    conditions_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
