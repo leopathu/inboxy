@@ -508,6 +508,68 @@ export interface DashboardOverview {
   role_breakdown: Record<string, number>
 }
 
+export type SmtpProvider =
+  | 'amazon_ses'
+  | 'sendgrid'
+  | 'mailgun'
+  | 'postmark'
+  | 'brevo'
+  | 'resend'
+  | 'mailjet'
+  | 'custom'
+
+export type SmtpEncryption = 'tls' | 'ssl' | 'none'
+
+export interface SmtpServer {
+  id: number
+  name: string
+  provider: SmtpProvider
+  host: string
+  port: number
+  encryption: SmtpEncryption
+  region: string
+  username: string
+  from_email: string
+  rate_limit_per_hour: number | null
+  is_default: boolean
+  is_active: boolean
+  has_password: boolean
+  password_masked: string
+  created_at: string
+  updated_at: string
+}
+
+export interface SmtpServerCreatePayload {
+  name: string
+  provider: SmtpProvider
+  host: string
+  port: number
+  encryption: SmtpEncryption
+  region: string
+  username: string
+  password?: string
+  from_email: string
+  rate_limit_per_hour: number | null
+  is_default: boolean
+  is_active: boolean
+}
+
+export interface SmtpServerCollectionResponse {
+  items: SmtpServer[]
+  total: number
+  default_server_id: number | null
+}
+
+export interface SmtpTestConnectionResponse {
+  ok: boolean
+  server_id: number
+  provider: SmtpProvider
+  host: string
+  port: number
+  encryption: SmtpEncryption
+  message: string
+}
+
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api/v1'
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -922,4 +984,30 @@ export const adminApi = {
         body: JSON.stringify(payload),
       }
     ),
+  listSmtpServers: () =>
+    request<SmtpServerCollectionResponse>('/system-settings/smtp-servers'),
+  createSmtpServer: (payload: SmtpServerCreatePayload) =>
+    request<SmtpServer>('/system-settings/smtp-servers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateSmtpServer: (serverId: number, payload: SmtpServerCreatePayload) =>
+    request<SmtpServer>(`/system-settings/smtp-servers/${serverId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  setDefaultSmtpServer: (serverId: number) =>
+    request<SmtpServer>(
+      `/system-settings/smtp-servers/${serverId}/set-default`,
+      { method: 'POST' }
+    ),
+  testSmtpServer: (serverId: number) =>
+    request<SmtpTestConnectionResponse>(
+      `/system-settings/smtp-servers/${serverId}/test`,
+      { method: 'POST' }
+    ),
+  deleteSmtpServer: (serverId: number) =>
+    request<void>(`/system-settings/smtp-servers/${serverId}`, {
+      method: 'DELETE',
+    }),
 }

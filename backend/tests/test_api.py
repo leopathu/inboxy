@@ -992,3 +992,95 @@ def test_segment_backed_list_creation_and_automatic_opt_in(client: TestClient) -
     assert client.delete(f"/api/v1/brands/{brand_id}/lists/{seg_id}").status_code == 204
     assert client.delete(f"/api/v1/brands/{brand_id}/lists/{list_a}").status_code == 204
     assert client.delete(f"/api/v1/brands/{brand_id}/lists/{list_b}").status_code == 204
+
+
+def test_system_settings_smtp_servers_crud_and_providers(client: TestClient) -> None:
+    # Create Amazon SES server (becomes default automatically as first server)
+    ses_resp = client.post(
+        "/api/v1/system-settings/smtp-servers",
+        json={
+            "name": "Amazon SES Production",
+            "provider": "amazon_ses",
+            "host": "email-smtp.us-east-1.amazonaws.com",
+            "port": 587,
+            "encryption": "tls",
+            "region": "us-east-1",
+            "username": "AKIATESTUSER123",
+            "password": "ses-secret-password-9876",
+            "from_email": "noreply@inboxy.example",
+            "rate_limit_per_hour": 50000,
+            "is_default": False,
+            "is_active": True,
+        },
+    )
+    assert ses_resp.status_code == 201
+    ses = ses_resp.json()
+    assert ses["provider"] == "amazon_ses"
+    assert ses["is_default"] is True
+    assert ses["has_password"] is True
+    assert "9876" in ses["password_masked"]
+    assert "ses-secret-password" not in ses["password_masked"]
+
+    # Create SendGrid secondary server
+    sg_resp = client.post(
+        "/api/v1/system-settings/smtp-servers",
+        json={
+            "name": "SendGrid Fallback",
+            "provider": "sendgrid",
+            "host": "smtp.sendgrid.net",
+            "port": 587,
+            "encryption": "tls",
+            "region": "global",
+            "username": "apikey",
+            "password": "SG.test.apikey.xyz123",
+            "from_email": "fallback@inboxy.example",
+            "rate_limit_per_hour": 25000,
+            "is_default": False,
+            "is_active": True,
+        },
+    )
+    assert sg_resp.status_code == 201
+    sg = sg_resp.json()
+    assert sg["provider"] == "sendgrid"
+    assert sg["is_default"] is False
+
+    # Edit Amazon SES without providing password preserves stored secret
+    edit_ses = client.patch(
+        f"/api/v1/system-settings/smtp-servers/{ses['id']}",
+        json={
+            "name": "Amazon SES EU West",
+            "provider": "amazon_ses",
+            "host": "email-smtp.eu-west-1.amazonaws.com",
+            "port": 465,
+            "encryption": "ssl",
+            "region": "eu-west-1",
+            "username": "AKIATESTUSER123",
+            "from_email": "eu@inboxy.example",
+            "rate_limit_per_hour": 75000,
+            "is_default": True,
+            "is_active": True,
+        },
+    )
+    assert edit_ses.status_code == 200
+    assert edit_ses.json()["host"] == "email-smtp.eu-west-1.amazonaws.com"
+    assert edit_ses.json()["port"] == 465
+    assert edit_ses.json()["has_password"] is True
+    assert "9876" in edit_ses.json()["password_masked"]
+
+    # Set SendGrid as default and verify configuration
+    set_def = client.post(f"/api/v1/system-settings/smtp-servers/{sg['id']}/set-default")
+    assert set_def.status_code == 200
+    assert set_def.json()["is_default"] is True
+
+    test_conn = client.post(f"/api/v1/system-settings/smtp-servers/{ses['id']}/test")
+    assert test_conn.status_code == 200
+    assert test_conn.json()["ok"] is True
+
+    list_resp = client.get("/api/v1/system-settings/smtp-servers")
+    assert list_resp.status_code == 200
+    assert list_resp.json()["total"] == 2
+    assert list_resp.json()["default_server_id"] == sg["id"]
+
+    # Delete both test servers cleanly
+    assert client.delete(f"/api/v1/system-settings/smtp-servers/{sg['id']}").status_code == 204
+    assert client.delete(f"/api/v1/system-settings/smtp-servers/{ses['id']}").status_code == 204

@@ -35,6 +35,7 @@ import { ListDetailPage } from '@/pages/list-detail-page'
 import { ListSettingsPage } from '@/pages/list-settings-page'
 import { OverviewPage } from '@/pages/overview-page'
 import { SettingsPage } from '@/pages/settings-page'
+import { SmtpServersPage } from '@/pages/smtp-servers-page'
 import { SystemSettingsPage } from '@/pages/system-settings-page'
 import { UsersPage } from '@/pages/users-page'
 
@@ -45,6 +46,7 @@ const pageTitles: Record<AdminSection, string> = {
   activity: 'Activity Logs',
   settings: 'Settings',
   'system-settings': 'System Settings',
+  'smtp-servers': 'SMTP Servers',
 }
 
 const brandPageTitles: Record<BrandSection, string> = {
@@ -485,6 +487,12 @@ export function App() {
 
                 {activeSection === 'system-settings' && (
                   <SystemSettingsPage
+                    onDataChanged={() => void refreshBootstrapData()}
+                  />
+                )}
+
+                {activeSection === 'smtp-servers' && (
+                  <SmtpServersPage
                     onDataChanged={() => void refreshBootstrapData()}
                   />
                 )}

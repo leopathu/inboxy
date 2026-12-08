@@ -279,3 +279,27 @@ class BrandAutomation(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
     )
+
+
+class SmtpServer(Base):
+    """SMTP relay server configuration managed in System Settings."""
+
+    __tablename__ = "smtp_servers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    provider: Mapped[str] = mapped_column(String(32), default="amazon_ses", nullable=False)
+    host: Mapped[str] = mapped_column(String(255), nullable=False)
+    port: Mapped[int] = mapped_column(Integer, default=587, nullable=False)
+    encryption: Mapped[str] = mapped_column(String(16), default="tls", nullable=False)
+    region: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    username: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    password_secret: Mapped[str] = mapped_column(String(512), default="", nullable=False)
+    from_email: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    rate_limit_per_hour: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )

@@ -35,6 +35,17 @@ AutomationTriggerType = Literal[
 ]
 AutomationNodeType = Literal["trigger", "send_email", "delay", "condition", "list_action", "exit"]
 AutomationBranchType = Literal["default", "yes", "no"]
+SmtpProvider = Literal[
+    "amazon_ses",
+    "sendgrid",
+    "mailgun",
+    "postmark",
+    "brevo",
+    "resend",
+    "mailjet",
+    "custom",
+]
+SmtpEncryption = Literal["tls", "ssl", "none"]
 
 
 class UserBase(BaseModel):
@@ -635,3 +646,49 @@ class AutomationSimulateResponse(BaseModel):
     steps: list[AutomationTraceStep]
     visited_node_ids: list[str]
     total_delay_hours: float
+
+
+class SmtpServerBase(BaseModel):
+    name: str = Field(..., min_length=2, max_length=120)
+    provider: SmtpProvider = "amazon_ses"
+    host: str = Field(..., min_length=3, max_length=255)
+    port: int = Field(default=587, ge=1, le=65535)
+    encryption: SmtpEncryption = "tls"
+    region: str = Field(default="", max_length=64)
+    username: str = Field(default="", max_length=255)
+    from_email: str = Field(default="", max_length=255)
+    rate_limit_per_hour: int | None = Field(default=None, ge=1, le=10_000_000)
+    is_default: bool = False
+    is_active: bool = True
+
+
+class SmtpServerCreate(SmtpServerBase):
+    password: str = Field(default="", max_length=512)
+
+
+class SmtpServerUpdate(SmtpServerBase):
+    password: str | None = Field(default=None, max_length=512)
+
+
+class SmtpServerRead(SmtpServerBase):
+    id: int
+    has_password: bool
+    password_masked: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class SmtpServerCollectionResponse(BaseModel):
+    items: list[SmtpServerRead]
+    total: int
+    default_server_id: int | None
+
+
+class SmtpTestConnectionResponse(BaseModel):
+    ok: bool
+    server_id: int
+    provider: SmtpProvider
+    host: str
+    port: int
+    encryption: SmtpEncryption
+    message: str

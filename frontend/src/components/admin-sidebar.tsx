@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   ListChecks,
   Mail,
+  Server,
   Settings,
   ShieldCheck,
   SlidersHorizontal,
@@ -318,6 +319,31 @@ export function AdminSidebar({
                     >
                       <SlidersHorizontal aria-hidden="true" />
                       <span>System Settings</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                  <SidebarMenuItem>
+                    <SidebarMenuButton
+                      isActive={activeSection === 'smtp-servers'}
+                      aria-current={
+                        activeSection === 'smtp-servers' ? 'page' : undefined
+                      }
+                      tooltip="SMTP Servers"
+                      render={
+                        <a
+                          href={buildPath({
+                            kind: 'global',
+                            section: 'smtp-servers',
+                          })}
+                          onClick={(e) =>
+                            handleSpaAnchorClick(e, () =>
+                              onNavigate('smtp-servers')
+                            )
+                          }
+                        />
+                      }
+                    >
+                      <Server aria-hidden="true" />
+                      <span>SMTP Servers</span>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                   <SidebarMenuItem>

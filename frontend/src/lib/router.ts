@@ -5,6 +5,7 @@ export type AdminSection =
   | 'activity'
   | 'settings'
   | 'system-settings'
+  | 'smtp-servers'
 
 export type BrandSection =
   | 'brand-overview'
@@ -43,6 +44,7 @@ const GLOBAL_PATH_TO_SECTION: Record<string, AdminSection> = {
   activity: 'activity',
   settings: 'settings',
   'system-settings': 'system-settings',
+  'smtp-servers': 'smtp-servers',
 }
 
 const BRAND_SEGMENT_TO_SECTION: Record<string, BrandSection> = {

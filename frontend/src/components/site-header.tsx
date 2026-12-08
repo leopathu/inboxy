@@ -49,6 +49,10 @@ const sectionMeta: Record<AdminSection, { title: string; subtitle: string }> = {
     title: 'System Settings',
     subtitle: 'Company profile, credentials, timezone, and API key',
   },
+  'smtp-servers': {
+    title: 'SMTP Servers',
+    subtitle: 'Manage Amazon SES, SendGrid, Mailgun, and custom SMTP relays',
+  },
 }
 
 const brandSectionMeta: Record<
