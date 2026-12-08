@@ -27,6 +27,7 @@ import {
   type ThemePreference,
 } from '@/lib/theme'
 import { ActivityPage } from '@/pages/activity-page'
+import { AutomationBuilderPage } from '@/pages/automation-builder-page'
 import { BrandDashboardPage } from '@/pages/brand-dashboard-page'
 import { BrandsPage } from '@/pages/brands-page'
 import { CreateCampaignPage } from '@/pages/create-campaign-page'
@@ -51,6 +52,8 @@ const brandPageTitles: Record<BrandSection, string> = {
   'brand-campaigns': 'Campaigns',
   'brand-lists': 'Lists',
   'brand-subscribers': 'Subscribers',
+  'brand-automations': 'Automations',
+  'brand-blocklist': 'Blocklist',
   'brand-logs': 'Sending Logs',
   'brand-settings': 'Brand Settings',
 }
@@ -174,7 +177,10 @@ export function App() {
   }, [refreshBootstrapData])
 
   useEffect(() => {
-    if (route.kind === 'brand-campaign-new') {
+    if (route.kind === 'brand-automation-edit') {
+      const brandLabel = selectedBrand?.brand_name ?? `Brand #${route.brandId}`
+      document.title = `Automation Builder | ${brandLabel}`
+    } else if (route.kind === 'brand-campaign-new') {
       const brandLabel = selectedBrand?.brand_name ?? `Brand #${route.brandId}`
       document.title = `Create Campaign | ${brandLabel}`
     } else if (route.kind === 'list-settings') {
@@ -223,11 +229,13 @@ export function App() {
   const activeBrandSection: BrandSection =
     route.kind === 'brand'
       ? route.section
-      : route.kind === 'brand-campaign-new'
-        ? 'brand-campaigns'
-        : route.kind === 'list' || route.kind === 'list-settings'
-          ? 'brand-lists'
-          : 'brand-overview'
+      : route.kind === 'brand-automation-edit'
+        ? 'brand-automations'
+        : route.kind === 'brand-campaign-new'
+          ? 'brand-campaigns'
+          : route.kind === 'list' || route.kind === 'list-settings'
+            ? 'brand-lists'
+            : 'brand-overview'
 
   function handleNavigateGlobal(section: AdminSection) {
     setSelectedBrand(null)
@@ -247,6 +255,7 @@ export function App() {
     if (
       route.kind === 'brand' ||
       route.kind === 'brand-campaign-new' ||
+      route.kind === 'brand-automation-edit' ||
       route.kind === 'list' ||
       route.kind === 'list-settings'
     ) {
@@ -324,7 +333,23 @@ export function App() {
           />
 
           <main id="main-content" tabIndex={-1} className="flex-1 p-4 md:p-6">
-            {route.kind === 'brand-campaign-new' ? (
+            {route.kind === 'brand-automation-edit' ? (
+              resolvingBrand || !selectedBrand ? (
+                <div className="space-y-4">
+                  <Skeleton className="h-8 w-56" />
+                  <Skeleton className="h-[520px] w-full rounded-xl" />
+                </div>
+              ) : (
+                <AutomationBuilderPage
+                  brand={selectedBrand}
+                  automationId={route.automationId}
+                  onBackToAutomations={() =>
+                    handleNavigateBrand('brand-automations')
+                  }
+                  onChanged={() => void refreshBootstrapData()}
+                />
+              )
+            ) : route.kind === 'brand-campaign-new' ? (
               resolvingBrand || !selectedBrand ? (
                 <div className="space-y-4">
                   <Skeleton className="h-8 w-56" />
@@ -400,6 +425,13 @@ export function App() {
                     navigate({
                       kind: 'brand-campaign-new',
                       brandId: selectedBrand.id,
+                    })
+                  }
+                  onOpenAutomationBuilder={(automationId) =>
+                    navigate({
+                      kind: 'brand-automation-edit',
+                      brandId: selectedBrand.id,
+                      automationId,
                     })
                   }
                   onSelectList={handleSelectList}

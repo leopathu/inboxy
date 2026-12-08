@@ -19,6 +19,8 @@ import {
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from 'recharts'
 
 import type { BrandSection } from '@/components/admin-sidebar'
+import { BrandAutomationsSection } from '@/components/brand-automations-section'
+import { BrandBlocklistSection } from '@/components/brand-blocklist-section'
 import { BrandLimitFields } from '@/components/brand-limit-fields'
 import { BrandListsSection } from '@/components/brand-lists-section'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
@@ -83,6 +85,7 @@ interface BrandDashboardPageProps {
   activeSection: BrandSection
   onNavigateSection: (section: BrandSection) => void
   onCreateCampaign: () => void
+  onOpenAutomationBuilder: (automationId: number) => void
   onSelectList: (list: BrandList) => void
   onBrandUpdated: (updated: Brand) => void
 }
@@ -121,6 +124,7 @@ export function BrandDashboardPage({
   activeSection,
   onNavigateSection,
   onCreateCampaign,
+  onOpenAutomationBuilder,
   onSelectList,
   onBrandUpdated,
 }: BrandDashboardPageProps) {
@@ -806,6 +810,25 @@ export function BrandDashboardPage({
             )}
           </CardContent>
         </Card>
+      )}
+
+      {/* SECTION: Brand Automations */}
+      {activeSection === 'brand-automations' && (
+        <BrandAutomationsSection
+          brand={activeBrand}
+          lists={dashboard?.lists ?? []}
+          onOpenBuilder={onOpenAutomationBuilder}
+          onChanged={() => void reloadBrandDashboard()}
+        />
+      )}
+
+      {/* SECTION: Brand Blocklist */}
+      {activeSection === 'brand-blocklist' && (
+        <BrandBlocklistSection
+          brandId={activeBrand.id}
+          brandName={activeBrand.brand_name}
+          onChanged={() => void reloadBrandDashboard()}
+        />
       )}
 
       {/* SECTION: Brand Sending Logs */}

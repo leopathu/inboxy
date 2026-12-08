@@ -554,3 +554,441 @@ def test_brands_listing_creation_and_admin_user_provisioning(client: TestClient)
 
     delete_resp = client.delete(f"/api/v1/brands/{created_brand['id']}")
     assert delete_resp.status_code == 204
+
+
+def test_brand_blocklist_email_domain_and_bulk_import(client: TestClient) -> None:
+    brands_resp = client.get("/api/v1/brands")
+    assert brands_resp.status_code == 200
+    brand_id = brands_resp.json()["items"][0]["id"]
+
+    # Create a mailing list for subscriber suppression enforcement checks
+    list_resp = client.post(
+        f"/api/v1/brands/{brand_id}/lists",
+        json={"list_name": "Blocklist QA List", "opt_in_type": "single"},
+    )
+    assert list_resp.status_code == 201
+    list_id = list_resp.json()["id"]
+
+    # Single email block + duplicate rejection
+    add_email = client.post(
+        f"/api/v1/brands/{brand_id}/blocklist",
+        json={
+            "entry_type": "email",
+            "value": "Spammer@BlockedUser.Example",
+            "reason": "Manual complaint",
+        },
+    )
+    assert add_email.status_code == 201
+    email_entry = add_email.json()
+    assert email_entry["value"] == "spammer@blockeduser.example"
+    assert email_entry["entry_type"] == "email"
+
+    dup_email = client.post(
+        f"/api/v1/brands/{brand_id}/blocklist",
+        json={
+            "entry_type": "email",
+            "value": "spammer@blockeduser.example",
+            "reason": "Duplicate",
+        },
+    )
+    assert dup_email.status_code == 409
+
+    # Single domain block with @/URL cleanup
+    add_domain = client.post(
+        f"/api/v1/brands/{brand_id}/blocklist",
+        json={
+            "entry_type": "domain",
+            "value": "https://@EvilDomain.Example/signup",
+            "reason": "Disposable domain",
+        },
+    )
+    assert add_domain.status_code == 201
+    assert add_domain.json()["value"] == "evildomain.example"
+
+    # Bulk import email blocks (CSV with duplicates and invalid entry)
+    bulk_email_resp = client.post(
+        f"/api/v1/brands/{brand_id}/blocklist/bulk-import",
+        json={
+            "entry_type": "email",
+            "csv_text": (
+                "email,reason\n"
+                "spammer@blockeduser.example,Already exists\n"
+                "trap1@sink.example,Spam trap\n"
+                "trap2@sink.example,Spam trap\n"
+                "not-an-email,Bad row\n"
+            ),
+            "default_reason": "Bulk email import",
+        },
+    )
+    assert bulk_email_resp.status_code == 200
+    bulk_email_data = bulk_email_resp.json()
+    assert bulk_email_data["imported"] == 2
+    assert bulk_email_data["duplicates"] == 1
+    assert bulk_email_data["invalid"] == 1
+
+    # Bulk import domain blocks (plain lines & comma list)
+    bulk_domain_resp = client.post(
+        f"/api/v1/brands/{brand_id}/blocklist/bulk-import",
+        json={
+            "entry_type": "domain",
+            "csv_text": "@JunkHost.Example, *.BadSender.Example\n@EvilDomain.Example\ninvalid_domain\n",
+            "default_reason": "Disposable network",
+        },
+    )
+    assert bulk_domain_resp.status_code == 200
+    bulk_domain_data = bulk_domain_resp.json()
+    assert bulk_domain_data["imported"] == 2
+    assert bulk_domain_data["duplicates"] == 1
+    assert bulk_domain_data["invalid"] == 1
+
+    # List blocklist entries with type filter & counts
+    all_resp = client.get(f"/api/v1/brands/{brand_id}/blocklist")
+    assert all_resp.status_code == 200
+    all_data = all_resp.json()
+    assert all_data["email_count"] == 3
+    assert all_data["domain_count"] == 3
+    assert all_data["total"] == 6
+
+    domain_only = client.get(
+        f"/api/v1/brands/{brand_id}/blocklist",
+        params={"entry_type": "domain", "search": "junkhost"},
+    )
+    assert domain_only.status_code == 200
+    assert domain_only.json()["total"] == 1
+    assert domain_only.json()["items"][0]["value"] == "junkhost.example"
+
+    # Enforce blocklist on single subscriber creation and CSV bulk import
+    blocked_sub = client.post(
+        f"/api/v1/brands/{brand_id}/lists/{list_id}/subscribers",
+        json={
+            "name": "Blocked User",
+            "email": "anyone@evildomain.example",
+            "mobile": "",
+            "status": "active",
+        },
+    )
+    assert blocked_sub.status_code == 403
+
+    sub_import = client.post(
+        f"/api/v1/brands/{brand_id}/lists/{list_id}/subscribers/bulk-import",
+        json={
+            "csv_text": (
+                "name,email,status\n"
+                "Trap,trap1@sink.example,active\n"
+                "Evil,user@junkhost.example,active\n"
+                "Allowed,valid.person@cleanhost.example,active\n"
+            )
+        },
+    )
+    assert sub_import.status_code == 200
+    assert sub_import.json()["imported"] == 1
+    assert sub_import.json()["skipped"] == 2
+
+    # Export CSV respects filter
+    export_csv = client.get(
+        f"/api/v1/brands/{brand_id}/blocklist/export",
+        params={"entry_type": "domain"},
+    )
+    assert export_csv.status_code == 200
+    assert "evildomain.example" in export_csv.text
+    assert "trap1@sink.example" not in export_csv.text
+
+    # Single delete + bulk delete
+    del_single = client.delete(
+        f"/api/v1/brands/{brand_id}/blocklist/{email_entry['id']}"
+    )
+    assert del_single.status_code == 204
+
+    remaining_ids = [item["id"] for item in domain_only.json()["items"]]
+    bulk_del = client.post(
+        f"/api/v1/brands/{brand_id}/blocklist/bulk-delete",
+        json={"entry_ids": remaining_ids},
+    )
+    assert bulk_del.status_code == 200
+    assert bulk_del.json()["deleted_count"] == len(remaining_ids)
+
+
+def test_brand_email_automation_visual_flow_crud_and_simulation(client: TestClient) -> None:
+    brands_resp = client.get("/api/v1/brands")
+    assert brands_resp.status_code == 200
+    brand_id = brands_resp.json()["items"][0]["id"]
+
+    # Create target mailing list for automation trigger
+    list_resp = client.post(
+        f"/api/v1/brands/{brand_id}/lists",
+        json={"list_name": "Onboarding Flows List", "opt_in_type": "single"},
+    )
+    assert list_resp.status_code == 201
+    list_id = list_resp.json()["id"]
+
+    # Create a default automation draft
+    create_resp = client.post(
+        f"/api/v1/brands/{brand_id}/automations",
+        json={
+            "name": "Welcome Visual Journey",
+            "description": "Triggers on list signup with branch follow-up",
+            "status": "draft",
+            "trigger_type": "list_subscribe",
+            "trigger_list_id": list_id,
+        },
+    )
+    assert create_resp.status_code == 201
+    automation = create_resp.json()
+    auto_id = automation["id"]
+    assert automation["status"] == "draft"
+    assert len(automation["flow"]["nodes"]) == 2
+
+    # Build a branching Yes/No visual workflow graph and activate it
+    branching_flow = {
+        "nodes": [
+            {
+                "id": "trigger-1",
+                "type": "trigger",
+                "label": "Joins Onboarding List",
+                "config": {"trigger_type": "list_subscribe", "list_id": list_id},
+            },
+            {
+                "id": "email-1",
+                "type": "send_email",
+                "label": "Welcome Email",
+                "config": {
+                    "subject": "Welcome aboard!",
+                    "body_html": "<p>Hello [Name,fallback=there]</p>",
+                    "track_opens": True,
+                    "track_clicks": True,
+                },
+            },
+            {
+                "id": "delay-1",
+                "type": "delay",
+                "label": "Wait 2 days",
+                "config": {"amount": 2, "unit": "days"},
+            },
+            {
+                "id": "cond-1",
+                "type": "condition",
+                "label": "Opened Welcome Email?",
+                "config": {"rule": "opened_email", "value": "Welcome Email"},
+            },
+            {
+                "id": "action-yes",
+                "type": "list_action",
+                "label": "Tag Engaged",
+                "config": {"action": "add_tag", "value": "engaged"},
+            },
+            {
+                "id": "email-no",
+                "type": "send_email",
+                "label": "Follow-up Nudge",
+                "config": {
+                    "subject": "Quick check-in",
+                    "body_html": "<p>Need help getting started?</p>",
+                },
+            },
+        ],
+        "edges": [
+            {"id": "e1", "source": "trigger-1", "target": "email-1", "branch": "default"},
+            {"id": "e2", "source": "email-1", "target": "delay-1", "branch": "default"},
+            {"id": "e3", "source": "delay-1", "target": "cond-1", "branch": "default"},
+            {"id": "e4", "source": "cond-1", "target": "action-yes", "branch": "yes"},
+            {"id": "e5", "source": "cond-1", "target": "email-no", "branch": "no"},
+        ],
+    }
+
+    update_resp = client.patch(
+        f"/api/v1/brands/{brand_id}/automations/{auto_id}",
+        json={
+            "name": "Welcome Visual Journey v2",
+            "description": "Updated multi-branch journey",
+            "status": "active",
+            "trigger_type": "list_subscribe",
+            "trigger_list_id": list_id,
+            "flow": branching_flow,
+        },
+    )
+    assert update_resp.status_code == 200
+    assert update_resp.json()["status"] == "active"
+    assert len(update_resp.json()["flow"]["nodes"]) == 6
+
+    # Simulate BOTH Yes and No branch executions
+    sim_yes = client.post(
+        f"/api/v1/brands/{brand_id}/automations/{auto_id}/simulate",
+        json={"contact_email": "alice@example.com", "branch_choices": {"cond-1": "yes"}},
+    )
+    assert sim_yes.status_code == 200
+    sim_yes_data = sim_yes.json()
+    assert sim_yes_data["valid"] is True
+    assert sim_yes_data["total_delay_hours"] == 48.0
+    assert sim_yes_data["visited_node_ids"][-1] == "action-yes"
+
+    sim_no = client.post(
+        f"/api/v1/brands/{brand_id}/automations/{auto_id}/simulate",
+        json={"contact_email": "bob@example.com", "branch_choices": {"cond-1": "no"}},
+    )
+    assert sim_no.status_code == 200
+    assert sim_no.json()["visited_node_ids"][-1] == "email-no"
+
+    # Duplicate & list & delete
+    dup_resp = client.post(f"/api/v1/brands/{brand_id}/automations/{auto_id}/duplicate")
+    assert dup_resp.status_code == 201
+    clone_id = dup_resp.json()["id"]
+    assert dup_resp.json()["status"] == "draft"
+    assert "(Copy)" in dup_resp.json()["name"]
+
+    list_autos = client.get(
+        f"/api/v1/brands/{brand_id}/automations",
+        params={"status": "active"},
+    )
+    assert list_autos.status_code == 200
+    assert list_autos.json()["active_count"] >= 1
+
+    assert client.delete(f"/api/v1/brands/{brand_id}/automations/{clone_id}").status_code == 204
+    assert client.delete(f"/api/v1/brands/{brand_id}/automations/{auto_id}").status_code == 204
+
+
+def test_segment_backed_list_creation_and_automatic_opt_in(client: TestClient) -> None:
+    brands_resp = client.get("/api/v1/brands")
+    assert brands_resp.status_code == 200
+    brand_id = brands_resp.json()["items"][0]["id"]
+
+    # Create two source lists
+    src_a_resp = client.post(
+        f"/api/v1/brands/{brand_id}/lists",
+        json={"list_name": "Source Campaign A", "opt_in_type": "single"},
+    )
+    src_b_resp = client.post(
+        f"/api/v1/brands/{brand_id}/lists",
+        json={"list_name": "Source Campaign B", "opt_in_type": "double"},
+    )
+    assert src_a_resp.status_code == 201
+    assert src_b_resp.status_code == 201
+    list_a = src_a_resp.json()["id"]
+    list_b = src_b_resp.json()["id"]
+
+    # Populate contacts with mixed statuses and tracking events across both source lists
+    assert (
+        client.post(
+            f"/api/v1/brands/{brand_id}/lists/{list_a}/subscribers",
+            json={
+                "name": "Opener Alice",
+                "email": "alice.open@segtest.example",
+                "mobile": "",
+                "status": "active",
+                "custom_fields": {"last_event": "opened"},
+            },
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            f"/api/v1/brands/{brand_id}/lists/{list_a}/subscribers",
+            json={
+                "name": "Bounced Bob",
+                "email": "bob.bounce@segtest.example",
+                "mobile": "",
+                "status": "bounced",
+            },
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            f"/api/v1/brands/{brand_id}/lists/{list_a}/subscribers",
+            json={
+                "name": "Spam Sam",
+                "email": "sam.spam@segtest.example",
+                "mobile": "",
+                "status": "spam",
+            },
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            f"/api/v1/brands/{brand_id}/lists/{list_b}/subscribers",
+            json={
+                "name": "Unsubscribed Una",
+                "email": "una.unsub@segtest.example",
+                "mobile": "",
+                "status": "unsubscribed",
+            },
+        ).status_code
+        == 201
+    )
+    # Duplicate email across List A & List B should deduplicate in Segment
+    assert (
+        client.post(
+            f"/api/v1/brands/{brand_id}/lists/{list_b}/subscribers",
+            json={
+                "name": "Opener Alice Dup",
+                "email": "alice.open@segtest.example",
+                "mobile": "",
+                "status": "active",
+            },
+        ).status_code
+        == 201
+    )
+
+    # Reject segment without source lists or events
+    bad_seg = client.post(
+        f"/api/v1/brands/{brand_id}/lists",
+        json={
+            "list_name": "Invalid Segment",
+            "opt_in_type": "single",
+            "is_segment": True,
+            "segment_source_list_ids": [],
+            "segment_events": ["opened"],
+        },
+    )
+    assert bad_seg.status_code == 422
+
+    # Create Segment selecting both source lists and events [opened, unsubscribed, bounced]
+    seg_resp = client.post(
+        f"/api/v1/brands/{brand_id}/lists",
+        json={
+            "list_name": "Auto Engaged & Reached Segment",
+            "opt_in_type": "single",
+            "is_segment": True,
+            "segment_source_list_ids": [list_a, list_b],
+            "segment_events": ["opened", "unsubscribed", "bounced"],
+        },
+    )
+    assert seg_resp.status_code == 201
+    seg_list = seg_resp.json()
+    seg_id = seg_list["id"]
+    assert seg_list["is_segment"] is True
+    assert seg_list["segment_source_list_ids"] == [list_a, list_b]
+    assert seg_list["segment_events"] == ["opened", "unsubscribed", "bounced"]
+    # Expected matches: alice.open, bob.bounce, una.unsub (3 unique; sam.spam excluded!)
+    assert seg_list["subscribers_count"] == 3
+
+    seg_detail = client.get(f"/api/v1/brands/{brand_id}/lists/{seg_id}")
+    assert seg_detail.status_code == 200
+    seg_emails = {s["email"] for s in seg_detail.json()["subscribers"]}
+    assert seg_emails == {
+        "alice.open@segtest.example",
+        "bob.bounce@segtest.example",
+        "una.unsub@segtest.example",
+    }
+    assert all(s["status"] == "active" for s in seg_detail.json()["subscribers"])
+
+    # Adding a new matching subscriber to List B automatically opts them into the Segment list
+    later_sub = client.post(
+        f"/api/v1/brands/{brand_id}/lists/{list_b}/subscribers",
+        json={
+            "name": "Late Bounced Lee",
+            "email": "lee.bounce@segtest.example",
+            "mobile": "",
+            "status": "bounced",
+        },
+    )
+    assert later_sub.status_code == 201
+
+    sync_resp = client.post(f"/api/v1/brands/{brand_id}/lists/{seg_id}/sync-segment")
+    assert sync_resp.status_code == 200
+    assert sync_resp.json()["subscribers_count"] == 4
+
+    # Clean up test lists
+    assert client.delete(f"/api/v1/brands/{brand_id}/lists/{seg_id}").status_code == 204
+    assert client.delete(f"/api/v1/brands/{brand_id}/lists/{list_a}").status_code == 204
+    assert client.delete(f"/api/v1/brands/{brand_id}/lists/{list_b}").status_code == 204

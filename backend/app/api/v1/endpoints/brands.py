@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+from app.api.v1.endpoints.blocklist import find_blocklist_match
 from app.core.security import hash_password
 from app.db.database import get_db
 from app.models.admin import (
@@ -37,6 +38,7 @@ from app.schemas.admin import (
     CampaignTestSendRequest,
     CampaignTestSendResponse,
     KpiMetric,
+    SegmentEventType,
     TrafficPoint,
 )
 
@@ -261,6 +263,155 @@ def serialize_campaign(campaign: BrandCampaign) -> BrandCampaignRead:
     )
 
 
+def _parse_segment_list_ids(raw: str) -> list[int]:
+    try:
+        parsed = json.loads(raw or "[]")
+        return [int(x) for x in parsed] if isinstance(parsed, list) else []
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return []
+
+
+def _parse_segment_events(raw: str) -> list[SegmentEventType]:
+    allowed = {"opened", "clicked", "subscribed", "unsubscribed", "bounced", "spam"}
+    try:
+        parsed = json.loads(raw or "[]")
+        if not isinstance(parsed, list):
+            return []
+        return [str(x).lower() for x in parsed if str(x).lower() in allowed]  # type: ignore[return-value]
+    except json.JSONDecodeError:
+        return []
+
+
+def _subscriber_matches_segment_events(sub: BrandSubscriber, events: set[str]) -> bool:
+    if not events:
+        return False
+    try:
+        raw_cf = json.loads(sub.custom_fields_json or "{}")
+        cf = {str(k).lower(): str(v).lower() for k, v in raw_cf.items()} if isinstance(raw_cf, dict) else {}
+    except json.JSONDecodeError:
+        cf = {}
+
+    if "unsubscribed" in events and sub.status == "unsubscribed":
+        return True
+    if "bounced" in events and sub.status == "bounced":
+        return True
+    if "spam" in events and sub.status == "spam":
+        return True
+    if "subscribed" in events and sub.status == "active":
+        return True
+
+    last_event = cf.get("last_event", "")
+    explicit_opened = cf.get("opened")
+    explicit_clicked = cf.get("clicked")
+    has_explicit_tracking = bool(last_event or explicit_opened is not None or explicit_clicked is not None)
+
+    if "opened" in events:
+        if last_event in {"opened", "clicked"} or explicit_opened == "true" or explicit_clicked == "true":
+            return True
+        if not has_explicit_tracking and sub.status == "active":
+            return True
+
+    if "clicked" in events:
+        if last_event == "clicked" or explicit_clicked == "true":
+            return True
+        if not has_explicit_tracking and sub.status == "active":
+            return True
+
+    return False
+
+
+def sync_segment_list_members(brand: Brand, segment_list: BrandList, db: Session) -> int:
+    """Populate a Segment-backed BrandList from selected source lists and matching events."""
+    if not segment_list.is_segment:
+        return 0
+
+    source_ids = _parse_segment_list_ids(segment_list.segment_source_list_ids_json)
+    events = set(_parse_segment_events(segment_list.segment_events_json))
+    if not source_ids or not events:
+        return 0
+
+    source_lists = (
+        db.query(BrandList)
+        .filter(BrandList.brand_id == brand.id, BrandList.id.in_(source_ids))
+        .all()
+    )
+    if not source_lists:
+        return 0
+
+    valid_ids = {lst.id for lst in source_lists}
+    valid_names = {lst.list_name.lower() for lst in source_lists}
+
+    existing_target_emails = {
+        row[0].lower()
+        for row in db.query(BrandSubscriber.email)
+        .filter(
+            BrandSubscriber.brand_id == brand.id,
+            or_(
+                BrandSubscriber.list_id == segment_list.id,
+                func.lower(BrandSubscriber.list_name) == segment_list.list_name.lower(),
+            ),
+        )
+        .all()
+    }
+
+    candidates = (
+        db.query(BrandSubscriber)
+        .filter(
+            BrandSubscriber.brand_id == brand.id,
+            or_(
+                BrandSubscriber.list_id.in_(valid_ids),
+                func.lower(BrandSubscriber.list_name).in_(valid_names),
+            ),
+        )
+        .order_by(BrandSubscriber.subscribed_at.desc(), BrandSubscriber.id.desc())
+        .all()
+    )
+
+    added = 0
+    now = utc_now()
+    for sub in candidates:
+        email = sub.email.lower()
+        if email in existing_target_emails:
+            continue
+        if not _subscriber_matches_segment_events(sub, events):
+            continue
+        if find_blocklist_match(brand.id, email, db):
+            continue
+
+        db.add(
+            BrandSubscriber(
+                brand_id=brand.id,
+                list_id=segment_list.id,
+                name=sub.name,
+                email=email,
+                mobile=sub.mobile,
+                list_name=segment_list.list_name,
+                status="active",
+                custom_fields_json=sub.custom_fields_json,
+                subscribed_at=now,
+            )
+        )
+        existing_target_emails.add(email)
+        added += 1
+
+    return added
+
+
+def sync_matching_brand_segments(brand_id: int, source_list_id: int, db: Session) -> None:
+    """Re-evaluate segment lists referencing `source_list_id` when subscriber activity changes."""
+    brand = db.query(Brand).filter(Brand.id == brand_id).first()
+    if not brand:
+        return
+    segment_lists = (
+        db.query(BrandList)
+        .filter(BrandList.brand_id == brand_id, BrandList.is_segment.is_(True))
+        .all()
+    )
+    for seg_list in segment_lists:
+        if source_list_id in _parse_segment_list_ids(seg_list.segment_source_list_ids_json):
+            sync_segment_list_members(brand, seg_list, db)
+
+
 def serialize_brand_list(item: BrandList, subscribers_count: int) -> BrandListRead:
     """Serialize a BrandList ORM instance with computed subscriber count."""
     return BrandListRead(
@@ -268,6 +419,9 @@ def serialize_brand_list(item: BrandList, subscribers_count: int) -> BrandListRe
         brand_id=item.brand_id,
         list_name=item.list_name,
         opt_in_type=item.opt_in_type,  # type: ignore[arg-type]
+        is_segment=item.is_segment,
+        segment_source_list_ids=_parse_segment_list_ids(item.segment_source_list_ids_json),
+        segment_events=_parse_segment_events(item.segment_events_json),
         subscribe_form_title=item.subscribe_form_title,
         subscribe_form_description=item.subscribe_form_description,
         confirmation_redirect_url=item.confirmation_redirect_url,
@@ -715,6 +869,12 @@ def create_brand_subscriber(
     """Add a subscriber to a brand workspace."""
     brand = _get_brand_or_404(brand_id, db)
     normalized_email = payload.email.lower()
+    blocked = find_blocklist_match(brand.id, normalized_email, db)
+    if blocked:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Subscriber blocked by brand {blocked.entry_type} blocklist ({blocked.value}).",
+        )
     existing = (
         db.query(BrandSubscriber)
         .filter(
@@ -816,29 +976,95 @@ def create_brand_list(
             detail="A list with this name already exists for this brand.",
         )
 
+    if payload.is_segment:
+        valid_sources = (
+            db.query(BrandList.id)
+            .filter(
+                BrandList.brand_id == brand.id,
+                BrandList.id.in_(payload.segment_source_list_ids),
+            )
+            .count()
+        )
+        if valid_sources == 0:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="Selected source lists were not found for this brand.",
+            )
+
     now = utc_now()
     item = BrandList(
         brand_id=brand.id,
         list_name=list_name,
-        opt_in_type=payload.opt_in_type,
+        opt_in_type="single" if payload.is_segment else payload.opt_in_type,
+        is_segment=payload.is_segment,
+        segment_source_list_ids_json=json.dumps(payload.segment_source_list_ids),
+        segment_events_json=json.dumps(payload.segment_events),
         created_at=now,
         updated_at=now,
     )
     db.add(item)
+    db.flush()
+
+    opted_in_count = 0
+    if payload.is_segment:
+        opted_in_count = sync_segment_list_members(brand, item, db)
+
     db.add(
         ActivityLog(
             actor_name=brand.from_name,
             actor_email=brand.admin_email,
-            action="Created mailing list",
+            action="Created segment list" if payload.is_segment else "Created mailing list",
             target=f"{brand.brand_name}: {list_name}",
             status="success",
-            details=f"Opt-in={'Double Opt-In' if payload.opt_in_type == 'double' else 'Single Opt-In'}.",
+            details=(
+                f"Segment events={','.join(payload.segment_events)}; opted_in={opted_in_count}."
+                if payload.is_segment
+                else f"Opt-in={'Double Opt-In' if payload.opt_in_type == 'double' else 'Single Opt-In'}."
+            ),
             created_at=now,
         )
     )
     db.commit()
     db.refresh(item)
-    return serialize_brand_list(item, 0)
+    return serialize_brand_list(item, opted_in_count)
+
+
+@router.post("/{brand_id}/lists/{list_id}/sync-segment", response_model=BrandListRead)
+def sync_brand_segment_list(
+    brand_id: int,
+    list_id: int,
+    db: Session = Depends(get_db),
+) -> BrandListRead:
+    """Re-sync matching subscribers into a Segment-backed list."""
+    brand = _get_brand_or_404(brand_id, db)
+    item = (
+        db.query(BrandList)
+        .filter(BrandList.id == list_id, BrandList.brand_id == brand.id)
+        .first()
+    )
+    if not item:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="List not found.")
+    if not item.is_segment:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Only segment lists can be synced.",
+        )
+
+    sync_segment_list_members(brand, item, db)
+    db.commit()
+    db.refresh(item)
+    count = (
+        db.query(BrandSubscriber)
+        .filter(
+            BrandSubscriber.brand_id == brand.id,
+            or_(
+                BrandSubscriber.list_id == item.id,
+                func.lower(BrandSubscriber.list_name) == item.list_name.lower(),
+            ),
+        )
+        .count()
+    )
+    return serialize_brand_list(item, count)
 
 
 @router.delete("/{brand_id}/lists/{list_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -10,7 +10,12 @@ from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
-from app.api.v1.endpoints.brands import serialize_brand_list, serialize_subscriber
+from app.api.v1.endpoints.blocklist import find_blocklist_match
+from app.api.v1.endpoints.brands import (
+    serialize_brand_list,
+    serialize_subscriber,
+    sync_matching_brand_segments,
+)
 from app.db.database import get_db
 from app.models.admin import (
     ActivityLog,
@@ -303,6 +308,12 @@ def add_list_subscriber(
     """Add a single subscriber (with default & custom fields) directly to this list."""
     brand, brand_list = _get_brand_and_list(brand_id, list_id, db)
     normalized_email = payload.email.lower()
+    blocked = find_blocklist_match(brand.id, normalized_email, db)
+    if blocked:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Subscriber blocked by brand {blocked.entry_type} blocklist ({blocked.value}).",
+        )
     existing = (
         _list_subscribers_query(brand_id, brand_list, db)
         .filter(BrandSubscriber.email == normalized_email)
@@ -327,6 +338,8 @@ def add_list_subscriber(
         subscribed_at=now,
     )
     db.add(sub)
+    db.flush()
+    sync_matching_brand_segments(brand.id, brand_list.id, db)
     db.add(
         ActivityLog(
             actor_name=brand.from_name,
@@ -412,6 +425,14 @@ def bulk_import_subscribers(
             skipped += 1
             continue
 
+        blocked = find_blocklist_match(brand.id, email_val, db)
+        if blocked:
+            skipped += 1
+            errors.append(
+                f"Row {idx}: '{email_val}' blocked by {blocked.entry_type} blocklist ({blocked.value})."
+            )
+            continue
+
         name_val = lowered.get("name", "").strip() or email_val.split("@")[0]
         mobile_val = lowered.get("mobile", "").strip()
         status_val = lowered.get("status", "active").strip().lower()
@@ -444,6 +465,8 @@ def bulk_import_subscribers(
         imported += 1
 
     if imported > 0:
+        db.flush()
+        sync_matching_brand_segments(brand.id, brand_list.id, db)
         db.add(
             ActivityLog(
                 actor_name=brand.from_name,
@@ -524,6 +547,8 @@ def mass_unsubscribe_subscribers(
             updated += 1
 
     if updated > 0:
+        db.flush()
+        sync_matching_brand_segments(brand.id, brand_list.id, db)
         db.add(
             ActivityLog(
                 actor_name=brand.from_name,

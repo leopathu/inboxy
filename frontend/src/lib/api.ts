@@ -10,10 +10,133 @@ export type SubscriberStatus =
   | 'bounced'
   | 'spam'
 export type OptInType = 'single' | 'double'
+export type SegmentEventType =
+  | 'opened'
+  | 'clicked'
+  | 'subscribed'
+  | 'unsubscribed'
+  | 'bounced'
+  | 'spam'
 export type CustomFieldType = 'text' | 'number' | 'date' | 'boolean'
 export type AutoresponderTrigger = 'on_subscribe' | 'drip_delay'
 export type SegmentMatchType = 'all' | 'any'
 export type SegmentOperator = 'equals' | 'contains' | 'not_equals'
+export type BlocklistEntryType = 'email' | 'domain'
+export type AutomationStatus = 'draft' | 'active' | 'paused'
+export type AutomationTriggerType =
+  | 'list_subscribe'
+  | 'custom_field_update'
+  | 'link_clicked'
+  | 'date_anniversary'
+  | 'api_event'
+export type AutomationNodeType =
+  | 'trigger'
+  | 'send_email'
+  | 'delay'
+  | 'condition'
+  | 'list_action'
+  | 'exit'
+export type AutomationBranchType = 'default' | 'yes' | 'no'
+
+export interface AutomationNode {
+  id: string
+  type: AutomationNodeType
+  label: string
+  config: Record<string, unknown>
+}
+
+export interface AutomationEdge {
+  id: string
+  source: string
+  target: string
+  branch: AutomationBranchType
+}
+
+export interface AutomationFlowGraph {
+  nodes: AutomationNode[]
+  edges: AutomationEdge[]
+}
+
+export interface BrandAutomation {
+  id: number
+  brand_id: number
+  name: string
+  description: string
+  status: AutomationStatus
+  trigger_type: AutomationTriggerType
+  trigger_list_id: number | null
+  flow: AutomationFlowGraph
+  enrolled_count: number
+  completed_count: number
+  created_at: string
+  updated_at: string
+}
+
+export interface BrandAutomationCollectionResponse {
+  items: BrandAutomation[]
+  total: number
+  active_count: number
+  total_enrolled: number
+  total_completed: number
+}
+
+export interface BrandAutomationCreatePayload {
+  name: string
+  description: string
+  status: AutomationStatus
+  trigger_type: AutomationTriggerType
+  trigger_list_id: number | null
+  flow?: AutomationFlowGraph
+}
+
+export interface BrandAutomationUpdatePayload {
+  name: string
+  description: string
+  status: AutomationStatus
+  trigger_type: AutomationTriggerType
+  trigger_list_id: number | null
+  flow: AutomationFlowGraph
+}
+
+export interface AutomationTraceStep {
+  node_id: string
+  type: AutomationNodeType
+  label: string
+  branch_taken: AutomationBranchType
+  detail: string
+}
+
+export interface AutomationSimulateResponse {
+  valid: boolean
+  warnings: string[]
+  steps: AutomationTraceStep[]
+  visited_node_ids: string[]
+  total_delay_hours: number
+}
+
+export interface BrandBlocklistEntry {
+  id: number
+  brand_id: number
+  entry_type: BlocklistEntryType
+  value: string
+  reason: string
+  created_at: string
+}
+
+export interface BlocklistCollectionResponse {
+  items: BrandBlocklistEntry[]
+  total: number
+  email_count: number
+  domain_count: number
+}
+
+export interface BlocklistBulkImportResponse {
+  entry_type: BlocklistEntryType
+  imported: number
+  duplicates: number
+  invalid: number
+  errors: string[]
+}
 
 export interface User {
   id: number
@@ -222,6 +345,9 @@ export interface BrandList {
   brand_id: number
   list_name: string
   opt_in_type: OptInType
+  is_segment: boolean
+  segment_source_list_ids: number[]
+  segment_events: SegmentEventType[]
   subscribe_form_title: string
   subscribe_form_description: string
   confirmation_redirect_url: string
@@ -242,6 +368,9 @@ export interface BrandList {
 export interface BrandListCreatePayload {
   list_name: string
   opt_in_type: OptInType
+  is_segment?: boolean
+  segment_source_list_ids?: number[]
+  segment_events?: SegmentEventType[]
 }
 
 export interface BrandListUpdatePayload {
@@ -513,6 +642,10 @@ export const adminApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  syncBrandSegmentList: (id: number, listId: number) =>
+    request<BrandList>(`/brands/${id}/lists/${listId}/sync-segment`, {
+      method: 'POST',
+    }),
   deleteBrandList: (id: number, listId: number) =>
     request<void>(`/brands/${id}/lists/${listId}`, {
       method: 'DELETE',
@@ -662,4 +795,131 @@ export const adminApi = {
     request<void>(`/brands/${brandId}/lists/${listId}/segments/${segmentId}`, {
       method: 'DELETE',
     }),
+  listBrandBlocklist: (
+    brandId: number,
+    params?: { entry_type?: 'all' | BlocklistEntryType; search?: string }
+  ) => {
+    const query = new URLSearchParams()
+    if (params?.entry_type && params.entry_type !== 'all') {
+      query.set('entry_type', params.entry_type)
+    }
+    if (params?.search?.trim()) {
+      query.set('search', params.search.trim())
+    }
+    const qs = query.toString()
+    return request<BlocklistCollectionResponse>(
+      `/brands/${brandId}/blocklist${qs ? `?${qs}` : ''}`
+    )
+  },
+  createBrandBlocklistEntry: (
+    brandId: number,
+    payload: { entry_type: BlocklistEntryType; value: string; reason: string }
+  ) =>
+    request<BrandBlocklistEntry>(`/brands/${brandId}/blocklist`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  bulkImportBrandBlocklist: (
+    brandId: number,
+    payload: {
+      entry_type: BlocklistEntryType
+      csv_text: string
+      default_reason: string
+    }
+  ) =>
+    request<BlocklistBulkImportResponse>(
+      `/brands/${brandId}/blocklist/bulk-import`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  bulkDeleteBrandBlocklist: (brandId: number, entryIds: number[]) =>
+    request<{ deleted_count: number }>(
+      `/brands/${brandId}/blocklist/bulk-delete`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ entry_ids: entryIds }),
+      }
+    ),
+  deleteBrandBlocklistEntry: (brandId: number, entryId: number) =>
+    request<void>(`/brands/${brandId}/blocklist/${entryId}`, {
+      method: 'DELETE',
+    }),
+  getBrandBlocklistExportUrl: (
+    brandId: number,
+    params?: { entry_type?: 'all' | BlocklistEntryType; search?: string }
+  ) => {
+    const query = new URLSearchParams()
+    if (params?.entry_type && params.entry_type !== 'all') {
+      query.set('entry_type', params.entry_type)
+    }
+    if (params?.search?.trim()) {
+      query.set('search', params.search.trim())
+    }
+    const qs = query.toString()
+    return `${API_BASE}/brands/${brandId}/blocklist/export${qs ? `?${qs}` : ''}`
+  },
+  listBrandAutomations: (
+    brandId: number,
+    params?: { status?: 'all' | AutomationStatus; search?: string }
+  ) => {
+    const query = new URLSearchParams()
+    if (params?.status && params.status !== 'all') {
+      query.set('status', params.status)
+    }
+    if (params?.search?.trim()) {
+      query.set('search', params.search.trim())
+    }
+    const qs = query.toString()
+    return request<BrandAutomationCollectionResponse>(
+      `/brands/${brandId}/automations${qs ? `?${qs}` : ''}`
+    )
+  },
+  createBrandAutomation: (
+    brandId: number,
+    payload: BrandAutomationCreatePayload
+  ) =>
+    request<BrandAutomation>(`/brands/${brandId}/automations`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getBrandAutomation: (brandId: number, automationId: number) =>
+    request<BrandAutomation>(`/brands/${brandId}/automations/${automationId}`),
+  updateBrandAutomation: (
+    brandId: number,
+    automationId: number,
+    payload: BrandAutomationUpdatePayload
+  ) =>
+    request<BrandAutomation>(
+      `/brands/${brandId}/automations/${automationId}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    ),
+  duplicateBrandAutomation: (brandId: number, automationId: number) =>
+    request<BrandAutomation>(
+      `/brands/${brandId}/automations/${automationId}/duplicate`,
+      { method: 'POST' }
+    ),
+  deleteBrandAutomation: (brandId: number, automationId: number) =>
+    request<void>(`/brands/${brandId}/automations/${automationId}`, {
+      method: 'DELETE',
+    }),
+  simulateBrandAutomation: (
+    brandId: number,
+    automationId: number,
+    payload: {
+      contact_email: string
+      branch_choices: Record<string, 'yes' | 'no'>
+    }
+  ) =>
+    request<AutomationSimulateResponse>(
+      `/brands/${brandId}/automations/${automationId}/simulate`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
 }

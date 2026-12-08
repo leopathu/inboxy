@@ -2,6 +2,7 @@ import type { MouseEvent } from 'react'
 import {
   Activity,
   ArrowLeft,
+  Ban,
   Building2,
   ChevronsUpDown,
   Command,
@@ -13,6 +14,7 @@ import {
   SlidersHorizontal,
   UserCheck,
   Users,
+  Workflow,
 } from 'lucide-react'
 
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -74,6 +76,8 @@ const brandNavItems: Array<{
   { id: 'brand-campaigns', label: 'Campaigns', icon: Mail },
   { id: 'brand-lists', label: 'Lists', icon: ListChecks },
   { id: 'brand-subscribers', label: 'Subscribers', icon: UserCheck },
+  { id: 'brand-automations', label: 'Automations', icon: Workflow },
+  { id: 'brand-blocklist', label: 'Blocklist', icon: Ban },
   { id: 'brand-logs', label: 'Sending Logs', icon: Activity },
   { id: 'brand-settings', label: 'Brand Settings', icon: SlidersHorizontal },
 ]

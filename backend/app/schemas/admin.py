@@ -19,10 +19,22 @@ SendingLimitType = Literal["no_limit", "daily", "monthly"]
 CampaignStatus = Literal["sent", "scheduled", "draft"]
 SubscriberStatus = Literal["active", "unsubscribed", "unconfirmed", "bounced", "spam"]
 OptInType = Literal["single", "double"]
+SegmentEventType = Literal["opened", "clicked", "subscribed", "unsubscribed", "bounced", "spam"]
 CustomFieldType = Literal["text", "number", "date", "boolean"]
 AutoresponderTrigger = Literal["on_subscribe", "drip_delay"]
 SegmentMatchType = Literal["all", "any"]
 SegmentOperator = Literal["equals", "contains", "not_equals"]
+BlocklistEntryType = Literal["email", "domain"]
+AutomationStatus = Literal["draft", "active", "paused"]
+AutomationTriggerType = Literal[
+    "list_subscribe",
+    "custom_field_update",
+    "link_clicked",
+    "date_anniversary",
+    "api_event",
+]
+AutomationNodeType = Literal["trigger", "send_email", "delay", "condition", "list_action", "exit"]
+AutomationBranchType = Literal["default", "yes", "no"]
 
 
 class UserBase(BaseModel):
@@ -278,6 +290,23 @@ class BrandSubscriberRead(BaseModel):
 class BrandListCreate(BaseModel):
     list_name: str = Field(..., min_length=2, max_length=120)
     opt_in_type: OptInType = "single"
+    is_segment: bool = False
+    segment_source_list_ids: list[int] = Field(default_factory=list)
+    segment_events: list[SegmentEventType] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_segment_rules(self) -> "BrandListCreate":
+        if self.is_segment:
+            if not self.segment_source_list_ids:
+                raise ValueError("Select at least one source list for a Segment.")
+            if not self.segment_events:
+                raise ValueError("Choose at least one event (e.g. Opened, Clicked, Unsubscribed, Bounced).")
+            self.segment_source_list_ids = list(dict.fromkeys(self.segment_source_list_ids))
+            self.segment_events = list(dict.fromkeys(self.segment_events))
+        else:
+            self.segment_source_list_ids = []
+            self.segment_events = []
+        return self
 
 
 class BrandListUpdate(BaseModel):
@@ -302,6 +331,9 @@ class BrandListRead(BaseModel):
     brand_id: int
     list_name: str
     opt_in_type: OptInType
+    is_segment: bool = False
+    segment_source_list_ids: list[int] = Field(default_factory=list)
+    segment_events: list[SegmentEventType] = Field(default_factory=list)
     subscribe_form_title: str = "Subscribe to updates"
     subscribe_form_description: str = ""
     confirmation_redirect_url: str = ""
@@ -480,3 +512,126 @@ class ListDetailResponse(BaseModel):
     custom_fields: list[ListCustomFieldRead]
     autoresponders: list[ListAutoresponderRead]
     segments: list[ListSegmentRead]
+
+
+class BrandBlocklistCreate(BaseModel):
+    entry_type: BlocklistEntryType
+    value: str = Field(..., min_length=2, max_length=255)
+    reason: str = Field(default="", max_length=255)
+
+
+class BrandBlocklistEntryRead(BaseModel):
+    id: int
+    brand_id: int
+    entry_type: BlocklistEntryType
+    value: str
+    reason: str
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class BlocklistCollectionResponse(BaseModel):
+    items: list[BrandBlocklistEntryRead]
+    total: int
+    email_count: int
+    domain_count: int
+
+
+class BlocklistBulkImportRequest(BaseModel):
+    entry_type: BlocklistEntryType
+    csv_text: str = Field(..., min_length=1, max_length=2_000_000)
+    default_reason: str = Field(default="", max_length=255)
+
+
+class BlocklistBulkImportResponse(BaseModel):
+    entry_type: BlocklistEntryType
+    imported: int
+    duplicates: int
+    invalid: int
+    errors: list[str]
+
+
+class BlocklistBulkDeleteRequest(BaseModel):
+    entry_ids: list[int] = Field(..., min_length=1)
+
+
+class AutomationNode(BaseModel):
+    id: str = Field(..., min_length=1, max_length=64)
+    type: AutomationNodeType
+    label: str = Field(..., min_length=1, max_length=160)
+    config: dict[str, Any] = Field(default_factory=dict)
+
+
+class AutomationEdge(BaseModel):
+    id: str = Field(..., min_length=1, max_length=64)
+    source: str = Field(..., min_length=1, max_length=64)
+    target: str = Field(..., min_length=1, max_length=64)
+    branch: AutomationBranchType = "default"
+
+
+class AutomationFlowGraph(BaseModel):
+    nodes: list[AutomationNode] = Field(default_factory=list)
+    edges: list[AutomationEdge] = Field(default_factory=list)
+
+
+class BrandAutomationCreate(BaseModel):
+    name: str = Field(..., min_length=2, max_length=160)
+    description: str = Field(default="", max_length=500)
+    status: AutomationStatus = "draft"
+    trigger_type: AutomationTriggerType = "list_subscribe"
+    trigger_list_id: int | None = None
+    flow: AutomationFlowGraph | None = None
+
+
+class BrandAutomationUpdate(BaseModel):
+    name: str = Field(..., min_length=2, max_length=160)
+    description: str = Field(default="", max_length=500)
+    status: AutomationStatus = "draft"
+    trigger_type: AutomationTriggerType = "list_subscribe"
+    trigger_list_id: int | None = None
+    flow: AutomationFlowGraph
+
+
+class BrandAutomationRead(BaseModel):
+    id: int
+    brand_id: int
+    name: str
+    description: str
+    status: AutomationStatus
+    trigger_type: AutomationTriggerType
+    trigger_list_id: int | None
+    flow: AutomationFlowGraph
+    enrolled_count: int
+    completed_count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class BrandAutomationCollectionResponse(BaseModel):
+    items: list[BrandAutomationRead]
+    total: int
+    active_count: int
+    total_enrolled: int
+    total_completed: int
+
+
+class AutomationSimulateRequest(BaseModel):
+    contact_email: EmailStr = "alex@example.com"
+    branch_choices: dict[str, Literal["yes", "no"]] = Field(default_factory=dict)
+
+
+class AutomationTraceStep(BaseModel):
+    node_id: str
+    type: AutomationNodeType
+    label: str
+    branch_taken: AutomationBranchType = "default"
+    detail: str
+
+
+class AutomationSimulateResponse(BaseModel):
+    valid: bool
+    warnings: list[str]
+    steps: list[AutomationTraceStep]
+    visited_node_ids: list[str]
+    total_delay_hours: float

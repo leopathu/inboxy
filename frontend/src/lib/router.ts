@@ -11,6 +11,8 @@ export type BrandSection =
   | 'brand-campaigns'
   | 'brand-lists'
   | 'brand-subscribers'
+  | 'brand-automations'
+  | 'brand-blocklist'
   | 'brand-logs'
   | 'brand-settings'
 
@@ -20,6 +22,7 @@ export type AppRoute =
   | { kind: 'global'; section: AdminSection }
   | { kind: 'brand'; brandId: number; section: BrandSection }
   | { kind: 'brand-campaign-new'; brandId: number }
+  | { kind: 'brand-automation-edit'; brandId: number; automationId: number }
   | {
       kind: 'list'
       brandId: number
@@ -48,6 +51,8 @@ const BRAND_SEGMENT_TO_SECTION: Record<string, BrandSection> = {
   campaigns: 'brand-campaigns',
   lists: 'brand-lists',
   subscribers: 'brand-subscribers',
+  automations: 'brand-automations',
+  blocklist: 'brand-blocklist',
   logs: 'brand-logs',
   settings: 'brand-settings',
 }
@@ -57,6 +62,8 @@ const BRAND_SECTION_TO_SEGMENT: Record<BrandSection, string> = {
   'brand-campaigns': '/campaigns',
   'brand-lists': '/lists',
   'brand-subscribers': '/subscribers',
+  'brand-automations': '/automations',
+  'brand-blocklist': '/blocklist',
   'brand-logs': '/logs',
   'brand-settings': '/settings',
 }
@@ -74,6 +81,9 @@ export function buildPath(route: AppRoute): string {
   }
   if (route.kind === 'brand-campaign-new') {
     return `/brands/${route.brandId}/campaigns/new`
+  }
+  if (route.kind === 'brand-automation-edit') {
+    return `/brands/${route.brandId}/automations/${route.automationId}`
   }
   if (route.kind === 'list-settings') {
     return `/brands/${route.brandId}/lists/${route.listId}/settings`
@@ -95,6 +105,12 @@ export function parsePath(pathname: string): AppRoute {
     if (Number.isInteger(brandId) && brandId > 0) {
       if (segments[2] === 'campaigns' && segments[3] === 'new') {
         return { kind: 'brand-campaign-new', brandId }
+      }
+      if (segments[2] === 'automations' && segments.length >= 4) {
+        const automationId = Number(segments[3])
+        if (Number.isInteger(automationId) && automationId > 0) {
+          return { kind: 'brand-automation-edit', brandId, automationId }
+        }
       }
       if (segments[2] === 'lists' && segments.length >= 4) {
         const listId = Number(segments[3])

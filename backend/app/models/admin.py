@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.templates import (
@@ -165,6 +165,9 @@ class BrandList(Base):
     brand_id: Mapped[int] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True, nullable=False)
     list_name: Mapped[str] = mapped_column(String(120), nullable=False)
     opt_in_type: Mapped[str] = mapped_column(String(32), default="single", nullable=False)
+    is_segment: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    segment_source_list_ids_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    segment_events_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     subscribe_form_title: Mapped[str] = mapped_column(String(160), default="Subscribe to updates", nullable=False)
     subscribe_form_description: Mapped[str] = mapped_column(
         Text, default="Enter your details below to join this mailing list.", nullable=False
@@ -237,3 +240,42 @@ class ListSegment(Base):
     match_type: Mapped[str] = mapped_column(String(16), default="all", nullable=False)
     conditions_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class BrandBlocklistEntry(Base):
+    """Email address or domain blocklist rule scoped to a brand."""
+
+    __tablename__ = "brand_blocklist_entries"
+    __table_args__ = (
+        UniqueConstraint("brand_id", "entry_type", "value", name="uq_brand_blocklist_entry"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    brand_id: Mapped[int] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True, nullable=False)
+    entry_type: Mapped[str] = mapped_column(String(16), index=True, nullable=False)
+    value: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
+    reason: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class BrandAutomation(Base):
+    """Visual email automation workflow belonging to a specific brand."""
+
+    __tablename__ = "brand_automations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    brand_id: Mapped[int] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True, nullable=False)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    description: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="draft", nullable=False)
+    trigger_type: Mapped[str] = mapped_column(String(48), default="list_subscribe", nullable=False)
+    trigger_list_id: Mapped[int | None] = mapped_column(
+        ForeignKey("brand_lists.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    flow_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    enrolled_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    completed_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )

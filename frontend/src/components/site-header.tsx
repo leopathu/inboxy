@@ -71,6 +71,14 @@ const brandSectionMeta: Record<
     title: 'Subscribers',
     subtitle: 'Manage brand audience contacts and subscription status',
   },
+  'brand-automations': {
+    title: 'Automations',
+    subtitle: 'Design visual email automation flows, triggers, delays, and branches',
+  },
+  'brand-blocklist': {
+    title: 'Blocklist',
+    subtitle: 'Suppress blocked email addresses and domains across lists and campaigns',
+  },
   'brand-logs': {
     title: 'Sending Logs',
     subtitle: 'Brand-scoped audit events and delivery history',

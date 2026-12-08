@@ -156,6 +156,21 @@ def _ensure_sqlite_columns() -> None:
             "scheduled_at",
             "ALTER TABLE brand_campaigns ADD COLUMN scheduled_at VARCHAR(64) NOT NULL DEFAULT ''",
         ),
+        (
+            "brand_lists",
+            "is_segment",
+            "ALTER TABLE brand_lists ADD COLUMN is_segment BOOLEAN NOT NULL DEFAULT 0",
+        ),
+        (
+            "brand_lists",
+            "segment_source_list_ids_json",
+            "ALTER TABLE brand_lists ADD COLUMN segment_source_list_ids_json TEXT NOT NULL DEFAULT '[]'",
+        ),
+        (
+            "brand_lists",
+            "segment_events_json",
+            "ALTER TABLE brand_lists ADD COLUMN segment_events_json TEXT NOT NULL DEFAULT '[]'",
+        ),
     ]
     with engine.begin() as conn:
         for table, column, ddl in migrations:
