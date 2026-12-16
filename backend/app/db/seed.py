@@ -50,6 +50,7 @@ def seed_database(db: Session) -> None:
         )
 
     if db.query(User).count() == 0:
+        default_pw_hash = hash_password("AdminPortal#2026")
         demo_users = [
             User(
                 name="Maya Lin",
@@ -57,6 +58,7 @@ def seed_database(db: Session) -> None:
                 role="admin",
                 status="active",
                 department="Platform",
+                password_hash=default_pw_hash,
                 last_active=now - timedelta(minutes=8),
                 created_at=now - timedelta(days=120),
             ),
@@ -66,6 +68,7 @@ def seed_database(db: Session) -> None:
                 role="admin",
                 status="active",
                 department="Security",
+                password_hash=default_pw_hash,
                 last_active=now - timedelta(minutes=34),
                 created_at=now - timedelta(days=95),
             ),
@@ -75,6 +78,7 @@ def seed_database(db: Session) -> None:
                 role="editor",
                 status="active",
                 department="Product",
+                password_hash=default_pw_hash,
                 last_active=now - timedelta(hours=2),
                 created_at=now - timedelta(days=64),
             ),
@@ -84,6 +88,7 @@ def seed_database(db: Session) -> None:
                 role="editor",
                 status="active",
                 department="Operations",
+                password_hash=default_pw_hash,
                 last_active=now - timedelta(hours=5),
                 created_at=now - timedelta(days=48),
             ),
@@ -93,6 +98,7 @@ def seed_database(db: Session) -> None:
                 role="viewer",
                 status="invited",
                 department="Finance",
+                password_hash=default_pw_hash,
                 last_active=now - timedelta(days=1),
                 created_at=now - timedelta(days=3),
             ),
@@ -102,6 +108,7 @@ def seed_database(db: Session) -> None:
                 role="viewer",
                 status="active",
                 department="Support",
+                password_hash=default_pw_hash,
                 last_active=now - timedelta(hours=11),
                 created_at=now - timedelta(days=27),
             ),
@@ -111,6 +118,7 @@ def seed_database(db: Session) -> None:
                 role="editor",
                 status="suspended",
                 department="Marketing",
+                password_hash=default_pw_hash,
                 last_active=now - timedelta(days=14),
                 created_at=now - timedelta(days=82),
             ),

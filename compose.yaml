@@ -1,4 +1,23 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    profiles:
+      - postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-inboxy}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-inboxy_dev_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-inboxy}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-inboxy} -d ${POSTGRES_DB:-inboxy}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   backend:
     build:
       context: ./backend
@@ -6,23 +25,20 @@ services:
     restart: unless-stopped
     environment:
       APP_NAME: ${APP_NAME:-Inboxy Admin API}
-      DATABASE_URL: sqlite:////app/data/inboxy_admin.db
+      DATABASE_URL: ${DATABASE_URL:-sqlite:////app/data/inboxy_admin.db}
+      SECRET_KEY: ${SECRET_KEY:-}
+      SESSION_TTL_MINUTES: ${SESSION_TTL_MINUTES:-10080}
+      SMTP_DELIVERY_ENABLED: ${SMTP_DELIVERY_ENABLED:-true}
       CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost:3000","http://127.0.0.1:3000","http://localhost:5173","http://127.0.0.1:5173"]}
-    ports:
-      - "${BACKEND_PORT:-8000}:8000"
     volumes:
       - inboxy_db:/app/data
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
     healthcheck:
-      test:
-        [
-          "CMD",
-          "python",
-          "-c",
-          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')",
-        ]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')"]
       interval: 15s
       timeout: 5s
-      retries: 5
+      retries: 3
       start_period: 10s
 
   frontend:
@@ -30,11 +46,12 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
     restart: unless-stopped
-    ports:
-      - "${FRONTEND_PORT:-3000}:80"
     depends_on:
       backend:
         condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
 
 volumes:
   inboxy_db:
+  postgres_data:

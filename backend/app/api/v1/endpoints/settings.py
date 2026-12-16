@@ -1,6 +1,7 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.core.auth import AuthPrincipal, get_current_principal, require_role
 from app.db.database import get_db
 from app.models.admin import ActivityLog, WorkspaceSetting, utc_now
 from app.schemas.admin import WorkspaceSettingRead, WorkspaceSettingUpdate
@@ -19,16 +20,26 @@ def _get_or_create_settings(db: Session) -> WorkspaceSetting:
 
 
 @router.get("", response_model=WorkspaceSettingRead)
-def get_workspace_settings(db: Session = Depends(get_db)) -> WorkspaceSettingRead:
+def get_workspace_settings(
+    _: AuthPrincipal = Depends(get_current_principal),
+    db: Session = Depends(get_db),
+) -> WorkspaceSettingRead:
     """Retrieve the singleton workspace configuration."""
     return _get_or_create_settings(db)
 
 
 @router.put("", response_model=WorkspaceSettingRead)
 def update_workspace_settings(
-    payload: WorkspaceSettingUpdate, db: Session = Depends(get_db)
+    payload: WorkspaceSettingUpdate,
+    principal: AuthPrincipal = Depends(require_role("admin")),
+    db: Session = Depends(get_db),
 ) -> WorkspaceSettingRead:
     """Update workspace configuration and log the change."""
+    if principal.assigned_brand_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Brand-scoped administrators cannot modify global workspace settings.",
+        )
     setting = _get_or_create_settings(db)
     setting.workspace_name = payload.workspace_name.strip()
     setting.support_email = payload.support_email.lower()

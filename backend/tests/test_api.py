@@ -1,3 +1,5 @@
+import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -5,13 +7,26 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from app.core.config import settings
+from app.core.security import decrypt_secret
 from app.db.database import Base, get_db
 from app.db.seed import seed_database
 from app.main import create_app
+from app.models.admin import (
+    BrandBlocklistEntry,
+    BrandSubscriber,
+    EmailSendJob,
+    SmtpServer,
+    SubscriberToken,
+    TrackedLink,
+)
+from app.services.delivery import process_pending_deliveries
 
 
 @pytest.fixture()
-def client(tmp_path: Path):
+def test_app_env(tmp_path: Path):
+    original_worker_flag = settings.smtp_delivery_enabled
+    settings.smtp_delivery_enabled = False
     db_file = tmp_path / "test_admin.db"
     engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
     TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
@@ -30,8 +45,28 @@ def client(tmp_path: Path):
     app = create_app()
     app.dependency_overrides[get_db] = override_get_db
 
-    with TestClient(app) as test_client:
-        yield test_client
+    try:
+        with TestClient(app) as test_client:
+            yield test_client, TestingSessionLocal
+    finally:
+        settings.smtp_delivery_enabled = original_worker_flag
+
+
+@pytest.fixture()
+def anon_client(test_app_env):
+    test_client, _ = test_app_env
+    return test_client
+
+
+@pytest.fixture()
+def client(test_app_env):
+    test_client, _ = test_app_env
+    login_resp = test_client.post(
+        "/api/v1/auth/login",
+        json={"email": "maya.lin@inboxy.dev", "password": "AdminPortal#2026"},
+    )
+    assert login_resp.status_code == 200
+    return test_client
 
 
 def test_health(client: TestClient) -> None:
@@ -1084,3 +1119,593 @@ def test_system_settings_smtp_servers_crud_and_providers(client: TestClient) -> 
     # Delete both test servers cleanly
     assert client.delete(f"/api/v1/system-settings/smtp-servers/{sg['id']}").status_code == 204
     assert client.delete(f"/api/v1/system-settings/smtp-servers/{ses['id']}").status_code == 204
+
+
+def test_auth_rbac_api_key_and_brand_tenant_isolation(test_app_env) -> None:
+    anon_client, _ = test_app_env
+
+    # Health check stays public; protected admin routes require auth
+    assert anon_client.get("/api/v1/health").status_code == 200
+    assert anon_client.get("/api/v1/brands").status_code == 401
+    assert anon_client.get("/api/v1/system-settings").status_code == 401
+
+    # Invalid password & suspended user rejected
+    assert (
+        anon_client.post(
+            "/api/v1/auth/login",
+            json={"email": "maya.lin@inboxy.dev", "password": "wrong-password"},
+        ).status_code
+        == 401
+    )
+    assert (
+        anon_client.post(
+            "/api/v1/auth/login",
+            json={"email": "chloe.dubois@inboxy.dev", "password": "AdminPortal#2026"},
+        ).status_code
+        == 403
+    )
+
+    # Viewer login: read allowed, write forbidden
+    viewer_login = anon_client.post(
+        "/api/v1/auth/login",
+        json={"email": "noah.berg@inboxy.dev", "password": "AdminPortal#2026"},
+    )
+    assert viewer_login.status_code == 200
+    viewer_token = viewer_login.json()["access_token"]
+    viewer_headers = {"Authorization": f"Bearer {viewer_token}"}
+
+    assert anon_client.get("/api/v1/brands", headers=viewer_headers).status_code == 200
+    assert anon_client.get("/api/v1/system-settings", headers=viewer_headers).status_code == 403
+    assert (
+        anon_client.post(
+            "/api/v1/brands/1/lists",
+            json={"list_name": "Unauthorized List", "opt_in_type": "single"},
+            headers=viewer_headers,
+        ).status_code
+        == 403
+    )
+
+    # Global admin login + API key authentication + Brand Admin tenant isolation
+    admin_login = anon_client.post(
+        "/api/v1/auth/login",
+        json={"email": "maya.lin@inboxy.dev", "password": "AdminPortal#2026"},
+    )
+    assert admin_login.status_code == 200
+    admin_headers = {"Authorization": f"Bearer {admin_login.json()['access_token']}"}
+    sys_settings = anon_client.get("/api/v1/system-settings", headers=admin_headers).json()
+    api_key = sys_settings["api_key"]
+
+    # X-API-Key & Bearer API key access works cleanly
+    assert anon_client.get("/api/v1/brands", headers={"X-API-Key": api_key}).status_code == 200
+    assert anon_client.get("/api/v1/brands", headers={"Authorization": f"Bearer {api_key}"}).status_code == 200
+    assert anon_client.get("/api/v1/brands", headers={"X-API-Key": "inbx_invalid"}).status_code == 401
+
+    # Provision an isolated Brand + Brand Admin user
+    brand_resp = anon_client.post(
+        "/api/v1/brands",
+        headers=admin_headers,
+        json={
+            "brand_name": "Tenant Isolated Brand",
+            "from_name": "Isolated Sender",
+            "from_email": "hello@isolated.example",
+            "reply_to_email": "reply@isolated.example",
+            "brand_logo": "",
+            "sending_limit_type": "no_limit",
+            "admin_email": "tenant.admin@isolated.example",
+            "admin_password": "TenantPassword#2026",
+        },
+    )
+    assert brand_resp.status_code == 201
+    tenant_brand_id = brand_resp.json()["id"]
+
+    tenant_login = anon_client.post(
+        "/api/v1/auth/login",
+        json={"email": "tenant.admin@isolated.example", "password": "TenantPassword#2026"},
+    )
+    assert tenant_login.status_code == 200
+    assert tenant_login.json()["user"]["assigned_brand_id"] == tenant_brand_id
+    tenant_headers = {"Authorization": f"Bearer {tenant_login.json()['access_token']}"}
+
+    # Tenant admin sees only their brand, can access it, and is blocked from other brands & global system settings
+    visible_brands = anon_client.get("/api/v1/brands", headers=tenant_headers).json()
+    assert visible_brands["total"] == 1
+    assert visible_brands["items"][0]["id"] == tenant_brand_id
+    assert (
+        anon_client.get(f"/api/v1/brands/{tenant_brand_id}/dashboard", headers=tenant_headers).status_code
+        == 200
+    )
+    assert anon_client.get("/api/v1/brands/1/dashboard", headers=tenant_headers).status_code == 403
+    assert anon_client.get("/api/v1/system-settings", headers=tenant_headers).status_code == 403
+    assert anon_client.get("/api/v1/users", headers=tenant_headers).status_code == 403
+
+
+def test_smtp_secret_encryption_delivery_worker_quotas_and_retry(test_app_env) -> None:
+    test_client, SessionLocal = test_app_env
+    login_resp = test_client.post(
+        "/api/v1/auth/login",
+        json={"email": "maya.lin@inboxy.dev", "password": "AdminPortal#2026"},
+    )
+    assert login_resp.status_code == 200
+
+    # Add SMTP server and verify secret encryption at rest in SQLite
+    smtp_resp = test_client.post(
+        "/api/v1/system-settings/smtp-servers",
+        json={
+            "name": "Encrypted SES Relay",
+            "provider": "amazon_ses",
+            "host": "email-smtp.us-east-1.amazonaws.com",
+            "port": 587,
+            "encryption": "tls",
+            "region": "us-east-1",
+            "username": "AKIAENCRYPTED",
+            "password": "super-secret-smtp-password",
+            "is_default": True,
+            "is_active": True,
+        },
+    )
+    assert smtp_resp.status_code == 201
+    smtp_id = smtp_resp.json()["id"]
+
+    with SessionLocal() as db:
+        srv_row = db.query(SmtpServer).filter(SmtpServer.id == smtp_id).first()
+        assert srv_row is not None
+        assert srv_row.password_secret.startswith("enc_v1$")
+        assert "super-secret-smtp-password" not in srv_row.password_secret
+        assert decrypt_secret(srv_row.password_secret) == "super-secret-smtp-password"
+
+    # Create Brand with strict daily quota = 2 and a list with 3 subscribers
+    brand_resp = test_client.post(
+        "/api/v1/brands",
+        json={
+            "brand_name": "Quota Dispatch Brand",
+            "from_name": "Quota Sender",
+            "from_email": "quota@dispatch.example",
+            "reply_to_email": "reply@dispatch.example",
+            "brand_logo": "",
+            "sending_limit_type": "daily",
+            "sending_limit": 2,
+            "admin_email": "quota.admin@dispatch.example",
+            "admin_password": "StrongPassword!123",
+        },
+    )
+    assert brand_resp.status_code == 201
+    brand_id = brand_resp.json()["id"]
+
+    list_resp = test_client.post(
+        f"/api/v1/brands/{brand_id}/lists",
+        json={"list_name": "Dispatch Audience", "opt_in_type": "single"},
+    )
+    list_id = list_resp.json()["id"]
+
+    for idx in range(3):
+        assert (
+            test_client.post(
+                f"/api/v1/brands/{brand_id}/lists/{list_id}/subscribers",
+                json={
+                    "name": f"User {idx}",
+                    "email": f"user{idx}@dispatch.example",
+                    "mobile": "",
+                    "status": "active",
+                },
+            ).status_code
+            == 201
+        )
+
+    camp_resp = test_client.post(
+        f"/api/v1/brands/{brand_id}/campaigns",
+        json={
+            "subject": "Quota Campaign",
+            "query_string": "utm_source=inboxy",
+            "track_opens": True,
+            "track_clicks": True,
+            "body_html": '<p>Hi [Name], <a href="https://promo.example/deal">Deal</a> · [webversion] · [unsubscribe]</p>',
+            "list_ids": [list_id],
+            "status": "sent",
+            "recipients_count": 3,
+        },
+    )
+    assert camp_resp.status_code == 201
+
+    # 1. Transient failure triggers retry + backoff
+    def failing_transport(_srv: SmtpServer, _job: EmailSendJob) -> None:
+        raise RuntimeError("421 Temporary SMTP failure")
+
+    with SessionLocal() as db:
+        fail_stats = process_pending_deliveries(db, transport=failing_transport)
+        assert fail_stats["jobs_attempted"] == 3
+        assert fail_stats["jobs_requeued"] == 3
+
+        queued_jobs = db.query(EmailSendJob).all()
+        assert all(j.attempts == 1 and j.status == "queued" for j in queued_jobs)
+        now = datetime.now(timezone.utc)
+        for job in queued_jobs:
+            job.next_retry_at = now
+        db.commit()
+
+    # 2. Successful dispatch honors Brand daily sending_limit = 2 (sends 2, requeues 3rd)
+    dispatched: list[str] = []
+
+    def ok_transport(_srv: SmtpServer, job: EmailSendJob) -> None:
+        dispatched.append(job.recipient_email)
+
+    with SessionLocal() as db:
+        ok_stats = process_pending_deliveries(db, transport=ok_transport)
+        assert ok_stats["jobs_sent"] == 2
+        assert ok_stats["jobs_requeued"] == 1
+        assert len(dispatched) == 2
+
+
+def test_public_tracking_confirm_unsubscribe_webversion_and_webhooks(test_app_env) -> None:
+    test_client, SessionLocal = test_app_env
+    test_client.post(
+        "/api/v1/auth/login",
+        json={"email": "maya.lin@inboxy.dev", "password": "AdminPortal#2026"},
+    )
+
+    brands_resp = test_client.get("/api/v1/brands").json()
+    brand_id = brands_resp["items"][0]["id"]
+
+    # Create Double Opt-In list
+    list_resp = test_client.post(
+        f"/api/v1/brands/{brand_id}/lists",
+        json={"list_name": "Double OptIn Track List", "opt_in_type": "double"},
+    )
+    assert list_resp.status_code == 201
+    list_id = list_resp.json()["id"]
+
+    # Public subscribe creates unconfirmed subscriber + confirmation token
+    pub_sub = test_client.post(
+        f"/api/v1/brands/{brand_id}/lists/{list_id}/subscribe",
+        json={
+            "name": "Track Tester",
+            "email": "tracker@tracking.example",
+            "mobile": "",
+        },
+    )
+    assert pub_sub.status_code == 201
+    assert pub_sub.json()["status"] == "unconfirmed"
+    sub_id = pub_sub.json()["id"]
+
+    with SessionLocal() as db:
+        confirm_tok = (
+            db.query(SubscriberToken)
+            .filter(SubscriberToken.subscriber_id == sub_id, SubscriberToken.token_type == "confirm")
+            .first()
+        )
+        assert confirm_tok is not None
+        token_str = confirm_tok.token
+
+    # Public GET /confirm/{token} confirms subscriber -> active
+    confirm_res = test_client.get(f"/confirm/{token_str}", follow_redirects=False)
+    assert confirm_res.status_code == 200
+    assert "Subscription Confirmed" in confirm_res.text
+
+    with SessionLocal() as db:
+        sub_row = db.query(BrandSubscriber).filter(BrandSubscriber.id == sub_id).first()
+        assert sub_row is not None and sub_row.status == "active"
+
+    # Send a tracked campaign to this active subscriber
+    camp_resp = test_client.post(
+        f"/api/v1/brands/{brand_id}/campaigns",
+        json={
+            "subject": "Tracking Pixel & Links Campaign",
+            "query_string": "utm_campaign=launch",
+            "track_opens": True,
+            "track_clicks": True,
+            "body_html": '<p>Read <a href="https://docs.inboxy.example/guide">Guide</a> or [webversion] | [unsubscribe]</p>',
+            "list_ids": [list_id],
+            "status": "sent",
+        },
+    )
+    assert camp_resp.status_code == 201
+    camp_id = camp_resp.json()["id"]
+
+    with SessionLocal() as db:
+        job = db.query(EmailSendJob).filter(EmailSendJob.campaign_id == camp_id).first()
+        assert job is not None
+        send_uuid = job.send_uuid
+        unsub_token = job.unsubscribe_token
+        t_link = db.query(TrackedLink).filter(TrackedLink.send_job_id == job.id).first()
+        assert t_link is not None
+        link_token = t_link.link_token
+        assert "/t/open/" in job.body_html
+        assert "/t/click/" in job.body_html
+        assert "/webversion/" in job.body_html
+        assert "/unsubscribe/" in job.body_html
+
+    # Open pixel tracking
+    pixel_res = test_client.get(f"/t/open/{send_uuid}.png")
+    assert pixel_res.status_code == 200
+    assert pixel_res.headers["content-type"] == "image/png"
+
+    # Click tracking redirect + query_string preservation
+    click_res = test_client.get(f"/t/click/{link_token}", follow_redirects=False)
+    assert click_res.status_code == 302
+    assert click_res.headers["location"] == "https://docs.inboxy.example/guide?utm_campaign=launch"
+
+    # Webversion view
+    web_res = test_client.get(f"/webversion/{send_uuid}")
+    assert web_res.status_code == 200
+    assert "Tracking Pixel &amp; Links Campaign" in web_res.text
+
+    # One-click POST /unsubscribe/{token} (RFC 8058)
+    unsub_res = test_client.post(f"/unsubscribe/{unsub_token}")
+    assert unsub_res.status_code == 200
+    assert unsub_res.json()["status"] == "unsubscribed"
+
+    # Webhooks: Amazon SES SNS Bounce + SendGrid SpamReport + Mailgun + Postmark
+    ses_sns_payload = {
+        "Type": "Notification",
+        "Message": json.dumps(
+            {
+                "notificationType": "Bounce",
+                "bounce": {
+                    "bounceType": "Permanent",
+                    "bounceSubType": "General",
+                    "bouncedRecipients": [{"emailAddress": "tracker@tracking.example"}],
+                },
+            }
+        ),
+    }
+    ses_wh = test_client.post("/api/v1/webhooks/ses", json=ses_sns_payload)
+    assert ses_wh.status_code == 200
+    assert ses_wh.json()["bounced"] == 1
+    assert ses_wh.json()["blocklisted"] == 1
+
+    with SessionLocal() as db:
+        bl = (
+            db.query(BrandBlocklistEntry)
+            .filter(BrandBlocklistEntry.value == "tracker@tracking.example")
+            .first()
+        )
+        assert bl is not None
+        sub_after = db.query(BrandSubscriber).filter(BrandSubscriber.id == sub_id).first()
+        assert sub_after is not None and sub_after.status == "bounced"
+
+    sg_wh = test_client.post(
+        "/api/v1/webhooks/sendgrid",
+        json=[{"email": "tracker@tracking.example", "event": "spamreport"}],
+    )
+    assert sg_wh.status_code == 200
+    assert sg_wh.json()["complained"] == 1
+
+    mg_wh = test_client.post(
+        "/api/v1/webhooks/mailgun",
+        json={"event-data": {"event": "failed", "severity": "permanent", "recipient": "tracker@tracking.example"}},
+    )
+    assert mg_wh.status_code == 200
+    assert mg_wh.json()["bounced"] == 1
+
+    pm_wh = test_client.post(
+        "/api/v1/webhooks/postmark",
+        json={"RecordType": "SpamComplaint", "Email": "tracker@tracking.example", "Description": "Marked as spam"},
+    )
+    assert pm_wh.status_code == 200
+    assert pm_wh.json()["complained"] == 1
+
+
+def test_section3_templates_ab_testing_reports_smtp_dns_and_public_subscribe(
+    test_app_env,
+) -> None:
+    from app.db.migrations import LATEST_REVISION, run_migrations
+    from app.models.admin import EmailSendJob
+
+    client, SessionLocal = test_app_env
+    login_resp = client.post(
+        "/api/v1/auth/login",
+        json={"email": "maya.lin@inboxy.dev", "password": "AdminPortal#2026"},
+    )
+    assert login_resp.status_code == 200
+
+    # Verify idempotent versioned migrations helper against test engine
+    with SessionLocal() as db:
+        test_engine = db.get_bind()
+    assert run_migrations(test_engine) == ["0001_initial_schema", "0002_section3_enhancements"]
+    assert run_migrations(test_engine) == []
+
+    # 1. Create a dedicated brand SMTP server and assign it to the brand
+    smtp_resp = client.post(
+        "/api/v1/system-settings/smtp-servers",
+        json={
+            "name": "Brand Dedicated Postmark",
+            "provider": "postmark",
+            "host": "smtp.postmarkapp.com",
+            "port": 587,
+            "encryption": "tls",
+            "region": "",
+            "username": "pm-token",
+            "password": "pm-password",
+            "from_email": "hello@section3.example",
+            "rate_limit_per_hour": 5000,
+            "is_default": False,
+            "is_active": True,
+        },
+    )
+    assert smtp_resp.status_code == 201
+    brand_smtp_id = smtp_resp.json()["id"]
+
+    brands_resp = client.get("/api/v1/brands")
+    assert brands_resp.status_code == 200
+    brand = brands_resp.json()["items"][0]
+    brand_id = brand["id"]
+
+    patch_brand = client.patch(
+        f"/api/v1/brands/{brand_id}",
+        json={
+            "brand_name": brand["brand_name"],
+            "from_name": brand["from_name"],
+            "from_email": brand["from_email"],
+            "reply_to_email": brand["reply_to_email"],
+            "brand_logo": brand["brand_logo"],
+            "sending_limit_type": brand["sending_limit_type"],
+            "sending_limit": brand["sending_limit"],
+            "reset_day_of_month": brand["reset_day_of_month"],
+            "smtp_server_id": brand_smtp_id,
+        },
+    )
+    assert patch_brand.status_code == 200
+    assert patch_brand.json()["smtp_server_id"] == brand_smtp_id
+
+    # Domain DNS Check endpoint (works cleanly offline or online)
+    dns_resp = client.get(f"/api/v1/brands/{brand_id}/domain-dns-check?dkim_selector=inboxy")
+    assert dns_resp.status_code == 200
+    dns_body = dns_resp.json()
+    assert dns_body["domain"] == brand["from_email"].split("@")[-1].lower()
+    assert {r["record_type"] for r in dns_body["records"]} == {"SPF", "DKIM", "DMARC"}
+
+    # 2. Templates Library CRUD (create, list, update, duplicate, delete)
+    tpl_create = client.post(
+        f"/api/v1/brands/{brand_id}/templates",
+        json={
+            "name": "Product Launch Starter",
+            "subject": "Introducing v3.0",
+            "body_html": "<p>Hi [Name,fallback=there], check our update!</p>",
+        },
+    )
+    assert tpl_create.status_code == 201
+    tpl_id = tpl_create.json()["id"]
+
+    tpl_list = client.get(f"/api/v1/brands/{brand_id}/templates", params={"search": "Launch"})
+    assert tpl_list.status_code == 200
+    assert tpl_list.json()["total"] >= 1
+
+    tpl_patch = client.patch(
+        f"/api/v1/brands/{brand_id}/templates/{tpl_id}",
+        json={
+            "name": "Product Launch v3",
+            "subject": "v3.0 is Live",
+            "body_html": "<p>Updated template body</p>",
+        },
+    )
+    assert tpl_patch.status_code == 200
+    assert tpl_patch.json()["name"] == "Product Launch v3"
+
+    tpl_dup = client.post(f"/api/v1/brands/{brand_id}/templates/{tpl_id}/duplicate")
+    assert tpl_dup.status_code == 201
+    dup_id = tpl_dup.json()["id"]
+    assert "(Copy)" in tpl_dup.json()["name"]
+
+    assert client.delete(f"/api/v1/brands/{brand_id}/templates/{dup_id}").status_code == 204
+
+    # 3. Public Hosted Subscribe Form & Honeypot / CAPTCHA protection (unauthenticated)
+    list_resp = client.post(
+        f"/api/v1/brands/{brand_id}/lists",
+        json={"list_name": "Section 3 Audience", "opt_in_type": "single"},
+    )
+    assert list_resp.status_code == 201
+    list_id = list_resp.json()["id"]
+
+    # Unauthenticated client check
+    anon_client = TestClient(client.app)
+    pub_meta = anon_client.get(f"/api/v1/public/subscribe-form/{list_id}")
+    assert pub_meta.status_code == 200
+    assert pub_meta.json()["list_id"] == list_id
+    assert pub_meta.json()["brand_id"] == brand_id
+
+    # Honeypot bot rejection
+    bot_resp = anon_client.post(
+        f"/api/v1/brands/{brand_id}/lists/{list_id}/subscribe",
+        json={
+            "name": "Bot",
+            "email": "bot@spam.example",
+            "mobile": "",
+            "custom_fields": {},
+            "website_hp": "https://spam.example",
+            "captcha_answer": "5",
+            "captcha_expected": "5",
+        },
+    )
+    assert bot_resp.status_code == 400
+
+    # CAPTCHA mismatch rejection
+    bad_captcha = anon_client.post(
+        f"/api/v1/brands/{brand_id}/lists/{list_id}/subscribe",
+        json={
+            "name": "Human",
+            "email": "human@section3.example",
+            "mobile": "",
+            "custom_fields": {},
+            "website_hp": "",
+            "captcha_answer": "99",
+            "captcha_expected": "7",
+        },
+    )
+    assert bad_captcha.status_code == 422
+
+    # Valid public submissions (4 subscribers so we can test 50% A/B split + remaining)
+    for idx in range(1, 5):
+        ok_sub = anon_client.post(
+            f"/api/v1/brands/{brand_id}/lists/{list_id}/subscribe",
+            json={
+                "name": f"Reader {idx}",
+                "email": f"reader{idx}@section3.example",
+                "mobile": "",
+                "custom_fields": {},
+                "website_hp": "",
+                "captcha_answer": "7",
+                "captcha_expected": "7",
+            },
+        )
+        assert ok_sub.status_code == 201
+
+    # 4. A/B Split Testing campaign creation, 50% sample split, report analytics, winner & resend-unopened
+    ab_camp = client.post(
+        f"/api/v1/brands/{brand_id}/campaigns",
+        json={
+            "subject": "Variant A Subject",
+            "ab_variant_b_subject": "Variant B Subject",
+            "ab_variant_b_body_html": '<p>Variant B <a href="https://example.com/b">Link</a></p>',
+            "body_html": '<p>Variant A <a href="https://example.com/a">Link</a></p>',
+            "is_ab_test": True,
+            "ab_sample_percent": 50,
+            "ab_winner_metric": "open_rate",
+            "list_ids": [list_id],
+            "status": "sent",
+        },
+    )
+    assert ab_camp.status_code == 201
+    camp_id = ab_camp.json()["id"]
+
+    # 50% of 4 subscribers = 2 sample jobs (1 A, 1 B) using the brand's mapped SMTP server
+    with SessionLocal() as db:
+        sample_jobs = (
+            db.query(EmailSendJob)
+            .filter(EmailSendJob.campaign_id == camp_id)
+            .order_by(EmailSendJob.id.asc())
+            .all()
+        )
+        assert len(sample_jobs) == 2
+        assert {j.variant for j in sample_jobs} == {"A", "B"}
+        assert all(j.smtp_server_id == brand_smtp_id for j in sample_jobs)
+        var_a_uuid = next(j.send_uuid for j in sample_jobs if j.variant == "A")
+        for j in sample_jobs:
+            j.status = "sent"
+        db.commit()
+
+    # Open Variant A so it has 100% open rate while B has 0%
+    assert anon_client.get(f"/t/open/{var_a_uuid}.png").status_code == 200
+
+    report_resp = client.get(f"/api/v1/brands/{brand_id}/campaigns/{camp_id}/report")
+    assert report_resp.status_code == 200
+    report = report_resp.json()
+    assert report["total_jobs"] == 2
+    assert report["unique_opens"] == 1
+    assert report["unopened_count"] == 1
+    assert len(report["ab_variants"]) == 2
+    assert len(report["recent_logs"]) == 2
+
+    # Select Variant A as winner -> queues the remaining 2 subscribers cleanly
+    win_resp = client.post(
+        f"/api/v1/brands/{brand_id}/campaigns/{camp_id}/ab-winner",
+        json={"winner_variant": "A"},
+    )
+    assert win_resp.status_code == 200
+    assert win_resp.json()["queued_remaining"] == 2
+
+    # Resend to unopened subscribers -> queues 1 job (for the sent unopened Variant B job)
+    resend_resp = client.post(f"/api/v1/brands/{brand_id}/campaigns/{camp_id}/resend-unopened")
+    assert resend_resp.status_code == 200
+    assert resend_resp.json()["queued_count"] == 1
+
+    assert LATEST_REVISION == "0002_section3_enhancements"
+

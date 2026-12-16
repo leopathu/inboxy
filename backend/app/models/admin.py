@@ -30,6 +30,7 @@ class User(Base):
     status: Mapped[str] = mapped_column(String(32), default="active", nullable=False)
     department: Mapped[str] = mapped_column(String(80), default="Operations", nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    assigned_brand_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     last_active: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
@@ -92,6 +93,9 @@ class Brand(Base):
     sending_limit_type: Mapped[str] = mapped_column(String(32), default="no_limit", nullable=False)
     sending_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     reset_day_of_month: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    smtp_server_id: Mapped[int | None] = mapped_column(
+        ForeignKey("smtp_servers.id", ondelete="SET NULL"), index=True, nullable=True
+    )
     admin_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
     admin_email: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
@@ -117,6 +121,12 @@ class BrandCampaign(Base):
     check_broken_links: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     body_html: Mapped[str] = mapped_column(Text, default="", nullable=False)
     plain_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    is_ab_test: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    ab_variant_b_subject: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    ab_variant_b_body_html: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    ab_sample_percent: Mapped[int] = mapped_column(Integer, default=20, nullable=False)
+    ab_winner_metric: Mapped[str] = mapped_column(String(24), default="open_rate", nullable=False)
+    ab_winner_variant: Mapped[str] = mapped_column(String(8), default="", nullable=False)
     list_ids_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     scheduled_at: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="sent", nullable=False)
@@ -299,6 +309,111 @@ class SmtpServer(Base):
     rate_limit_per_hour: Mapped[int | None] = mapped_column(Integer, nullable=True)
     is_default: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+
+class EmailSendJob(Base):
+    """Queued or dispatched outbound email job with retry/backoff & tracking timestamps."""
+
+    __tablename__ = "email_send_jobs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    send_uuid: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    brand_id: Mapped[int] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True, nullable=False)
+    campaign_id: Mapped[int | None] = mapped_column(
+        ForeignKey("brand_campaigns.id", ondelete="CASCADE"), index=True, nullable=True
+    )
+    automation_id: Mapped[int | None] = mapped_column(
+        ForeignKey("brand_automations.id", ondelete="CASCADE"), index=True, nullable=True
+    )
+    subscriber_id: Mapped[int | None] = mapped_column(
+        ForeignKey("brand_subscribers.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    smtp_server_id: Mapped[int | None] = mapped_column(
+        ForeignKey("smtp_servers.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    recipient_email: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
+    subject: Mapped[str] = mapped_column(String(200), nullable=False)
+    from_name: Mapped[str] = mapped_column(String(120), default="", nullable=False)
+    from_email: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    reply_to_email: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    body_html: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    plain_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    unsubscribe_token: Mapped[str] = mapped_column(String(96), default="", nullable=False)
+    variant: Mapped[str] = mapped_column(String(8), default="", nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="queued", index=True, nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+    next_retry_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    last_error: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    clicked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class TrackedLink(Base):
+    """Tracked hyperlink target generated during campaign or automation rendering."""
+
+    __tablename__ = "tracked_links"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    link_token: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    send_job_id: Mapped[int] = mapped_column(
+        ForeignKey("email_send_jobs.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    brand_id: Mapped[int] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True, nullable=False)
+    campaign_id: Mapped[int | None] = mapped_column(
+        ForeignKey("brand_campaigns.id", ondelete="CASCADE"), index=True, nullable=True
+    )
+    subscriber_id: Mapped[int | None] = mapped_column(
+        ForeignKey("brand_subscribers.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    destination_url: Mapped[str] = mapped_column(String(2000), nullable=False)
+    click_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    last_clicked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class SubscriberToken(Base):
+    """One-click Double Opt-In confirmation or Unsubscribe token scoped to a subscriber."""
+
+    __tablename__ = "subscriber_tokens"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    token: Mapped[str] = mapped_column(String(96), unique=True, index=True, nullable=False)
+    token_type: Mapped[str] = mapped_column(String(24), index=True, nullable=False)
+    brand_id: Mapped[int] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True, nullable=False)
+    list_id: Mapped[int | None] = mapped_column(
+        ForeignKey("brand_lists.id", ondelete="CASCADE"), index=True, nullable=True
+    )
+    subscriber_id: Mapped[int] = mapped_column(
+        ForeignKey("brand_subscribers.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class AutomationEnrollment(Base):
+    """Active subscriber execution pointer inside a BrandAutomation workflow."""
+
+    __tablename__ = "automation_enrollments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    brand_id: Mapped[int] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True, nullable=False)
+    automation_id: Mapped[int] = mapped_column(
+        ForeignKey("brand_automations.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    subscriber_id: Mapped[int | None] = mapped_column(
+        ForeignKey("brand_subscribers.id", ondelete="CASCADE"), index=True, nullable=True
+    )
+    subscriber_email: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
+    current_node_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="active", index=True, nullable=False)
+    next_run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False

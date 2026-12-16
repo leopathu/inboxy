@@ -67,6 +67,10 @@ const brandSectionMeta: Record<
     title: 'Campaigns',
     subtitle: 'Create and track email campaigns for this brand',
   },
+  'brand-templates': {
+    title: 'Templates Library',
+    subtitle: 'Create, edit, and reuse saved email templates across campaigns',
+  },
   'brand-lists': {
     title: 'Lists',
     subtitle: 'Manage subscriber lists and single or double opt-in rules',

@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from app.core.auth import AuthPrincipal, get_current_principal
 from app.db.database import get_db
 from app.models.admin import ActivityLog
 from app.schemas.admin import ActivityListResponse
@@ -14,6 +15,7 @@ def list_activity_logs(
     search: str | None = Query(default=None, description="Filter by actor, action, or target"),
     log_status: str | None = Query(default=None, alias="status", description="Filter by status"),
     limit: int = Query(default=50, ge=1, le=200),
+    _: AuthPrincipal = Depends(get_current_principal),
     db: Session = Depends(get_db),
 ) -> ActivityListResponse:
     """Return recent administrative audit events."""

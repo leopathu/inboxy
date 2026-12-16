@@ -13,8 +13,10 @@ import {
   CheckCircle2,
   Copy,
   Download,
+  ExternalLink,
   FileSpreadsheet,
   Filter,
+  Globe,
   Plus,
   Search,
   Settings,
@@ -193,6 +195,7 @@ export function ListDetailPage({
   const [previewCustom, setPreviewCustom] = useState<Record<string, string>>({})
   const [previewSubmitting, setPreviewSubmitting] = useState(false)
   const [copiedEmbed, setCopiedEmbed] = useState(false)
+  const [copiedHostedUrl, setCopiedHostedUrl] = useState(false)
 
   const searchInputId = useId()
   const subNameId = useId()
@@ -428,14 +431,34 @@ export function ListDetailPage({
     fill: item.color,
   })).filter((item) => item.count > 0)
 
+  const brandSlug = detail
+    ? detail.brand.brand_name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || 'brand'
+    : 'brand'
+  const hostedSubscribeUrl = detail
+    ? `${window.location.origin}/subscribe/${brandSlug}/${listId}`
+    : ''
+
   const embedHtml = detail
-    ? `<form action="/api/v1/brands/${brandId}/lists/${listId}/subscribe" method="post">\n  <label>Name <input type="text" name="name" required /></label>\n  <label>Email <input type="email" name="email" required /></label>\n  <label>Mobile <input type="tel" name="mobile" /></label>\n${customFields
+    ? `<form id="inboxy-subscribe-form-${listId}" action="/api/v1/brands/${brandId}/lists/${listId}/subscribe" method="post">\n  <input type="text" name="website_hp" value="" tabindex="-1" autocomplete="off" style="display:none" aria-hidden="true" />\n  <label>Name <input type="text" name="name" required /></label>\n  <label>Email <input type="email" name="email" required /></label>\n  <label>Mobile <input type="tel" name="mobile" /></label>\n${customFields
         .map(
           (f) =>
             `  <label>${f.field_name} <input type="${f.field_type === 'number' ? 'number' : f.field_type === 'date' ? 'date' : 'text'}" name="${f.field_key}"${f.required ? ' required' : ''} /></label>`
         )
         .join('\n')}\n  <button type="submit">Subscribe</button>\n</form>`
     : ''
+
+  async function copyHostedUrl() {
+    try {
+      await navigator.clipboard.writeText(hostedSubscribeUrl)
+      setCopiedHostedUrl(true)
+      setTimeout(() => setCopiedHostedUrl(false), 2000)
+    } catch {
+      setError('Clipboard copy is unavailable in this browser context.')
+    }
+  }
 
   async function copyEmbedCode() {
     try {
@@ -1099,26 +1122,69 @@ export function ListDetailPage({
             </Card>
 
             <Card>
-              <CardHeader className="flex flex-row items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-base font-semibold">Embeddable HTML</h2>
-                  <CardDescription>
-                    Copy this HTML snippet to embed the subscribe form on your site.
-                  </CardDescription>
+              <CardHeader className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="flex items-center gap-1.5 text-base font-semibold">
+                      <Globe className="size-4" aria-hidden="true" />
+                      Hosted Page &amp; Embeddable Snippet
+                    </h2>
+                    <CardDescription>
+                      Share your hosted subscribe page directly or embed this
+                      honeypot-protected snippet on your website.
+                    </CardDescription>
+                  </div>
                 </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void copyEmbedCode()}
-                >
-                  {copiedEmbed ? (
-                    <Check className="size-4 text-emerald-500" aria-hidden="true" />
-                  ) : (
-                    <Copy className="size-4" aria-hidden="true" />
-                  )}
-                  <span>{copiedEmbed ? 'Copied' : 'Copy HTML'}</span>
-                </Button>
+                {hostedSubscribeUrl && (
+                  <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/40 p-2.5">
+                    <code className="min-w-0 flex-1 truncate text-xs">
+                      {hostedSubscribeUrl}
+                    </code>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      onClick={() => void copyHostedUrl()}
+                    >
+                      {copiedHostedUrl ? (
+                        <Check
+                          className="mr-1 size-3.5 text-emerald-500"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Copy className="mr-1 size-3.5" aria-hidden="true" />
+                      )}
+                      {copiedHostedUrl ? 'Copied' : 'Copy URL'}
+                    </Button>
+                    <a
+                      href={`/subscribe/${brandSlug}/${listId}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-background px-2 text-xs font-medium hover:bg-muted"
+                    >
+                      <ExternalLink className="size-3" aria-hidden="true" />
+                      Open
+                    </a>
+                  </div>
+                )}
+                <div className="flex items-center justify-end">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void copyEmbedCode()}
+                  >
+                    {copiedEmbed ? (
+                      <Check
+                        className="size-4 text-emerald-500"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <Copy className="size-4" aria-hidden="true" />
+                    )}
+                    <span>{copiedEmbed ? 'Copied' : 'Copy HTML'}</span>
+                  </Button>
+                </div>
               </CardHeader>
               <CardContent>
                 <pre className="max-h-80 overflow-auto rounded-lg border bg-muted/50 p-3 font-mono text-xs">

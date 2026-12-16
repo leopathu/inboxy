@@ -214,6 +214,9 @@ export interface SystemSettingsUpdate {
   api_key?: string
 }
 
+export type AbWinnerMetric = 'open_rate' | 'click_rate'
+export type AbWinnerVariant = '' | 'A' | 'B'
+
 export interface Brand {
   id: number
   brand_name: string
@@ -224,6 +227,7 @@ export interface Brand {
   sending_limit_type: SendingLimitType
   sending_limit: number | null
   reset_day_of_month: number | null
+  smtp_server_id: number | null
   admin_user_id: number
   admin_email: string
   created_at: string
@@ -239,6 +243,7 @@ export interface BrandCreatePayload {
   sending_limit_type: SendingLimitType
   sending_limit: number | null
   reset_day_of_month: number | null
+  smtp_server_id?: number | null
   admin_email: string
   admin_password: string
 }
@@ -252,6 +257,7 @@ export interface BrandUpdatePayload {
   sending_limit_type: SendingLimitType
   sending_limit: number | null
   reset_day_of_month: number | null
+  smtp_server_id?: number | null
 }
 
 export interface CampaignAttachment {
@@ -275,6 +281,12 @@ export interface BrandCampaign {
   check_broken_links: boolean
   body_html: string
   plain_text: string
+  is_ab_test?: boolean
+  ab_variant_b_subject?: string
+  ab_variant_b_body_html?: string
+  ab_sample_percent?: number
+  ab_winner_metric?: AbWinnerMetric
+  ab_winner_variant?: AbWinnerVariant
   list_ids: number[]
   scheduled_at: string
   status: CampaignStatus
@@ -297,10 +309,123 @@ export interface BrandCampaignCreatePayload {
   check_broken_links: boolean
   body_html: string
   plain_text: string
+  is_ab_test?: boolean
+  ab_variant_b_subject?: string
+  ab_variant_b_body_html?: string
+  ab_sample_percent?: number
+  ab_winner_metric?: AbWinnerMetric
   list_ids: number[]
   scheduled_at: string
   status: CampaignStatus
   recipients_count: number
+}
+
+export interface BrandTemplate {
+  id: number
+  brand_id: number
+  name: string
+  subject: string
+  body_html: string
+  created_at: string
+}
+
+export interface BrandTemplatePayload {
+  name: string
+  subject: string
+  body_html: string
+}
+
+export interface TrackedLinkStat {
+  destination_url: string
+  total_clicks: number
+  unique_clicks: number
+}
+
+export interface AbVariantStat {
+  variant: 'A' | 'B'
+  subject: string
+  sent_count: number
+  unique_opens: number
+  unique_clicks: number
+  open_rate_pct: number
+  click_rate_pct: number
+}
+
+export interface CampaignRecipientLog {
+  id: number
+  recipient_email: string
+  variant: string
+  status: string
+  opened_at: string | null
+  clicked_at: string | null
+  sent_at: string | null
+  last_error: string
+}
+
+export interface CampaignReport {
+  campaign: BrandCampaign
+  total_jobs: number
+  sent_count: number
+  queued_count: number
+  failed_count: number
+  delivery_rate_pct: number
+  unique_opens: number
+  total_opens: number
+  open_rate_pct: number
+  unique_clicks: number
+  total_clicks: number
+  click_rate_pct: number
+  bounced_count: number
+  unsubscribed_count: number
+  spam_count: number
+  unopened_count: number
+  top_links: TrackedLinkStat[]
+  ab_variants: AbVariantStat[]
+  recent_logs: CampaignRecipientLog[]
+}
+
+export interface ResendUnopenedResponse {
+  campaign_id: number
+  queued_count: number
+  message: string
+}
+
+export interface CampaignAbPickWinnerResponse {
+  campaign_id: number
+  winner_variant: 'A' | 'B'
+  queued_remaining: number
+  message: string
+}
+
+export interface DnsRecordCheck {
+  record_type: 'SPF' | 'DKIM' | 'DMARC'
+  hostname: string
+  expected_value: string
+  found_values: string[]
+  status: 'verified' | 'warning' | 'missing' | 'offline'
+  detail: string
+}
+
+export interface BrandDomainDnsResponse {
+  brand_id: number
+  domain: string
+  checked_at: string
+  resolver_available: boolean
+  overall_status: 'verified' | 'partial' | 'unverified' | 'offline'
+  records: DnsRecordCheck[]
+}
+
+export interface PublicSubscribeForm {
+  brand_id: number
+  brand_name: string
+  brand_slug: string
+  brand_logo: string
+  list_id: number
+  list_name: string
+  opt_in_type: OptInType
+  subscribe_form_title: string
+  subscribe_form_description: string
+  custom_fields: ListCustomField[]
 }
 
 export interface BrandCustomFieldRef {
@@ -570,18 +695,85 @@ export interface SmtpTestConnectionResponse {
   message: string
 }
 
+export interface AuthUser {
+  kind: 'user' | 'api_key'
+  user_id: number | null
+  email: string
+  name: string
+  role: UserRole
+  assigned_brand_id: number | null
+}
+
+export interface LoginResponse {
+  access_token: string
+  token_type: 'bearer'
+  user: AuthUser
+}
+
+export interface WorkerTickResponse {
+  scheduled_campaigns_started: number
+  automations_advanced: number
+  jobs_attempted: number
+  jobs_sent: number
+  jobs_requeued: number
+  jobs_failed: number
+}
+
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api/v1'
+const TOKEN_STORAGE_KEY = 'inboxy_access_token'
+
+let unauthorizedHandler: (() => void) | null = null
+
+export function setUnauthorizedHandler(handler: (() => void) | null) {
+  unauthorizedHandler = handler
+}
+
+export function getStoredAccessToken(): string | null {
+  try {
+    return window.localStorage.getItem(TOKEN_STORAGE_KEY)
+  } catch {
+    return null
+  }
+}
+
+export function setStoredAccessToken(token: string | null) {
+  try {
+    if (token) {
+      window.localStorage.setItem(TOKEN_STORAGE_KEY, token)
+    } else {
+      window.localStorage.removeItem(TOKEN_STORAGE_KEY)
+    }
+  } catch {
+    // Ignore storage quota issues
+  }
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getStoredAccessToken()
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(init?.headers as Record<string, string> | undefined),
+  }
+  if (token && !headers.Authorization) {
+    headers.Authorization = `Bearer ${token}`
+  }
+
   const response = await fetch(`${API_BASE}${path}`, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...init?.headers,
-    },
+    credentials: 'include',
     ...init,
+    headers,
   })
 
   if (!response.ok) {
+    if (
+      response.status === 401 &&
+      path !== '/auth/login' &&
+      path !== '/auth/me' &&
+      unauthorizedHandler
+    ) {
+      setStoredAccessToken(null)
+      unauthorizedHandler()
+    }
     let detail = `Request failed (${response.status})`
     try {
       const data = (await response.json()) as { detail?: string }
@@ -601,6 +793,22 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const adminApi = {
   getHealth: () => request<{ status: string; service: string; version: string }>('/health'),
+  login: async (email: string, password: string) => {
+    const res = await request<LoginResponse>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    })
+    setStoredAccessToken(res.access_token)
+    return res
+  },
+  logout: async () => {
+    try {
+      await request<{ ok: boolean }>('/auth/logout', { method: 'POST' })
+    } finally {
+      setStoredAccessToken(null)
+    }
+  },
+  getMe: () => request<AuthUser>('/auth/me'),
   getOverview: () => request<DashboardOverview>('/dashboard/overview'),
   listUsers: (params?: { search?: string; role?: string; status?: string }) => {
     const query = new URLSearchParams()
@@ -797,12 +1005,17 @@ export const adminApi = {
       email: string
       mobile: string
       custom_fields: Record<string, string>
+      website_hp?: string
+      captcha_answer?: string
+      captcha_expected?: string
     }
   ) =>
     request<BrandSubscriber>(`/brands/${brandId}/lists/${listId}/subscribe`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  getPublicSubscribeForm: (listId: number) =>
+    request<PublicSubscribeForm>(`/public/subscribe-form/${listId}`),
   createListCustomField: (
     brandId: number,
     listId: number,
@@ -1010,4 +1223,69 @@ export const adminApi = {
     request<void>(`/system-settings/smtp-servers/${serverId}`, {
       method: 'DELETE',
     }),
+  runWorkerTick: () =>
+    request<WorkerTickResponse>('/system-settings/worker/run-tick', {
+      method: 'POST',
+    }),
+  dispatchBrandCampaign: (brandId: number, campaignId: number) =>
+    request<WorkerTickResponse>(
+      `/brands/${brandId}/campaigns/${campaignId}/dispatch`,
+      { method: 'POST' }
+    ),
+  listBrandTemplates: (brandId: number, search?: string) => {
+    const query = new URLSearchParams()
+    if (search?.trim()) {
+      query.set('search', search.trim())
+    }
+    const qs = query.toString()
+    return request<{ items: BrandTemplate[]; total: number }>(
+      `/brands/${brandId}/templates${qs ? `?${qs}` : ''}`
+    )
+  },
+  createBrandTemplate: (brandId: number, payload: BrandTemplatePayload) =>
+    request<BrandTemplate>(`/brands/${brandId}/templates`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateBrandTemplate: (
+    brandId: number,
+    templateId: number,
+    payload: BrandTemplatePayload
+  ) =>
+    request<BrandTemplate>(`/brands/${brandId}/templates/${templateId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  duplicateBrandTemplate: (brandId: number, templateId: number) =>
+    request<BrandTemplate>(
+      `/brands/${brandId}/templates/${templateId}/duplicate`,
+      { method: 'POST' }
+    ),
+  deleteBrandTemplate: (brandId: number, templateId: number) =>
+    request<void>(`/brands/${brandId}/templates/${templateId}`, {
+      method: 'DELETE',
+    }),
+  getCampaignReport: (brandId: number, campaignId: number) =>
+    request<CampaignReport>(`/brands/${brandId}/campaigns/${campaignId}/report`),
+  resendCampaignToUnopened: (brandId: number, campaignId: number) =>
+    request<ResendUnopenedResponse>(
+      `/brands/${brandId}/campaigns/${campaignId}/resend-unopened`,
+      { method: 'POST' }
+    ),
+  pickCampaignAbWinner: (
+    brandId: number,
+    campaignId: number,
+    winner_variant: 'A' | 'B'
+  ) =>
+    request<CampaignAbPickWinnerResponse>(
+      `/brands/${brandId}/campaigns/${campaignId}/ab-winner`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ winner_variant }),
+      }
+    ),
+  checkBrandDomainDns: (brandId: number, dkimSelector = 'inboxy') =>
+    request<BrandDomainDnsResponse>(
+      `/brands/${brandId}/domain-dns-check?dkim_selector=${encodeURIComponent(dkimSelector)}`
+    ),
 }

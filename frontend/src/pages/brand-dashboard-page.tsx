@@ -9,10 +9,14 @@ import {
   AlertCircle,
   ArrowDownRight,
   ArrowUpRight,
+  BarChart3,
   CheckCircle2,
+  Globe,
   ImagePlus,
   Mail,
   Plus,
+  ShieldCheck,
+  Split,
   UserPlus,
   X,
 } from 'lucide-react'
@@ -23,6 +27,7 @@ import { BrandAutomationsSection } from '@/components/brand-automations-section'
 import { BrandBlocklistSection } from '@/components/brand-blocklist-section'
 import { BrandLimitFields } from '@/components/brand-limit-fields'
 import { BrandListsSection } from '@/components/brand-lists-section'
+import { BrandTemplatesSection } from '@/pages/brand-templates-page'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -74,9 +79,11 @@ import {
   adminApi,
   type Brand,
   type BrandDashboardResponse,
+  type BrandDomainDnsResponse,
   type BrandList,
   type BrandSubscriberCreatePayload,
   type BrandUpdatePayload,
+  type SmtpServer,
   type SubscriberStatus,
 } from '@/lib/api'
 
@@ -85,6 +92,7 @@ interface BrandDashboardPageProps {
   activeSection: BrandSection
   onNavigateSection: (section: BrandSection) => void
   onCreateCampaign: () => void
+  onOpenCampaignReport: (campaignId: number) => void
   onOpenAutomationBuilder: (automationId: number) => void
   onSelectList: (list: BrandList) => void
   onBrandUpdated: (updated: Brand) => void
@@ -124,6 +132,7 @@ export function BrandDashboardPage({
   activeSection,
   onNavigateSection,
   onCreateCampaign,
+  onOpenCampaignReport,
   onOpenAutomationBuilder,
   onSelectList,
   onBrandUpdated,
@@ -156,7 +165,13 @@ export function BrandDashboardPage({
     sending_limit_type: brand.sending_limit_type,
     sending_limit: brand.sending_limit,
     reset_day_of_month: brand.reset_day_of_month,
+    smtp_server_id: brand.smtp_server_id ?? null,
   })
+  const [smtpServers, setSmtpServers] = useState<SmtpServer[]>([])
+  const [dkimSelector, setDkimSelector] = useState('inboxy')
+  const [dnsCheck, setDnsCheck] = useState<BrandDomainDnsResponse | null>(null)
+  const [dnsChecking, setDnsChecking] = useState(false)
+  const [dnsError, setDnsError] = useState<string | null>(null)
   const [settingsSaving, setSettingsSaving] = useState(false)
   const [settingsMessage, setSettingsMessage] = useState<string | null>(null)
   const [settingsError, setSettingsError] = useState<string | null>(null)
@@ -201,13 +216,22 @@ export function BrandDashboardPage({
       sending_limit_type: brand.sending_limit_type,
       sending_limit: brand.sending_limit,
       reset_day_of_month: brand.reset_day_of_month,
+      smtp_server_id: brand.smtp_server_id ?? null,
     })
 
     async function load() {
       try {
-        const data = await adminApi.getBrandDashboard(brand.id)
+        const [data, smtpRes] = await Promise.all([
+          adminApi.getBrandDashboard(brand.id),
+          adminApi.listSmtpServers().catch(() => ({
+            items: [] as SmtpServer[],
+            total: 0,
+            default_server_id: null,
+          })),
+        ])
         if (!ignore) {
           setDashboard(data)
+          setSmtpServers(smtpRes.items)
           setError(null)
         }
       } catch (err) {
@@ -658,13 +682,23 @@ export function BrandDashboardPage({
                       <TableHead scope="col" className="text-right">
                         Click Rate
                       </TableHead>
+                      <TableHead scope="col" className="text-right">
+                        Analytics
+                      </TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {dashboard.campaigns.map((campaign) => (
                       <TableRow key={campaign.id}>
                         <TableCell scope="row" className="font-medium">
-                          {campaign.subject}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span>{campaign.subject}</span>
+                            {campaign.is_ab_test && (
+                              <Badge variant="outline" className="gap-1 text-[10px]">
+                                <Split className="size-2.5" /> A/B
+                              </Badge>
+                            )}
+                          </div>
                         </TableCell>
                         <TableCell data-label="Status">
                           <Badge
@@ -696,6 +730,17 @@ export function BrandDashboardPage({
                         >
                           {campaign.click_rate}
                         </TableCell>
+                        <TableCell className="text-right">
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            onClick={() => onOpenCampaignReport(campaign.id)}
+                          >
+                            <BarChart3 className="mr-1 size-3.5" />
+                            Report
+                          </Button>
+                        </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -704,6 +749,14 @@ export function BrandDashboardPage({
             )}
           </CardContent>
         </Card>
+      )}
+
+      {/* SECTION: Brand Templates */}
+      {activeSection === 'brand-templates' && (
+        <BrandTemplatesSection
+          brand={activeBrand}
+          onUseTemplate={onCreateCampaign}
+        />
       )}
 
       {/* SECTION: Brand Lists */}
@@ -1071,6 +1124,41 @@ export function BrandDashboardPage({
                   setSettingsForm((prev) => ({ ...prev, ...next }))
                 }
               />
+
+              <div className="space-y-1.5">
+                <Label htmlFor="brand-settings-smtp">
+                  Preferred SMTP Relay Server
+                </Label>
+                <Select
+                  value={
+                    settingsForm.smtp_server_id
+                      ? String(settingsForm.smtp_server_id)
+                      : 'default'
+                  }
+                  onValueChange={(value) => {
+                    if (!value) return
+                    setSettingsForm((prev) => ({
+                      ...prev,
+                      smtp_server_id:
+                        value === 'default' ? null : Number(value),
+                    }))
+                  }}
+                >
+                  <SelectTrigger id="brand-settings-smtp" className="w-full">
+                    <SelectValue placeholder="Use System Default Relay" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="default">
+                      Use System Default Relay
+                    </SelectItem>
+                    {smtpServers.map((srv) => (
+                      <SelectItem key={srv.id} value={String(srv.id)}>
+                        {srv.name} ({srv.host})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </CardContent>
 
             <CardFooter className="mt-4 justify-end border-t pt-4">
@@ -1079,6 +1167,119 @@ export function BrandDashboardPage({
               </Button>
             </CardFooter>
           </form>
+        </Card>
+      )}
+
+      {activeSection === 'brand-settings' && (
+        <Card className="max-w-3xl">
+          <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="flex items-center gap-2 text-base font-semibold">
+                <ShieldCheck className="size-4" />
+                Domain Authentication &amp; DNS Check (SPF / DKIM / DMARC)
+              </h2>
+              <CardDescription>
+                Verify DNS TXT records for the sender domain extracted from{' '}
+                <span className="font-mono">{activeBrand.from_email}</span>.
+              </CardDescription>
+            </div>
+            <div className="flex items-center gap-2">
+              <Input
+                value={dkimSelector}
+                onChange={(e) => setDkimSelector(e.target.value)}
+                placeholder="DKIM selector"
+                className="h-8 w-28 text-xs"
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={dnsChecking}
+                onClick={() => {
+                  setDnsChecking(true)
+                  setDnsError(null)
+                  void adminApi
+                    .checkBrandDomainDns(
+                      activeBrand.id,
+                      dkimSelector.trim() || 'inboxy'
+                    )
+                    .then(setDnsCheck)
+                    .catch((err) =>
+                      setDnsError(
+                        err instanceof Error
+                          ? err.message
+                          : 'Unable to check DNS records.'
+                      )
+                    )
+                    .finally(() => setDnsChecking(false))
+                }}
+              >
+                <Globe className="mr-1.5 size-3.5" />
+                {dnsChecking ? 'Checking...' : 'Check DNS'}
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {dnsError && (
+              <Alert variant="destructive">
+                <AlertDescription>{dnsError}</AlertDescription>
+              </Alert>
+            )}
+            {dnsCheck ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  <span>Domain:</span>
+                  <span className="font-mono font-medium text-foreground">
+                    {dnsCheck.domain}
+                  </span>
+                  <Badge variant="outline" className="uppercase">
+                    {dnsCheck.overall_status}
+                  </Badge>
+                </div>
+                {dnsCheck.records.map((rec) => (
+                  <div
+                    key={rec.record_type}
+                    className="space-y-1.5 rounded-lg border p-3 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold">
+                        {rec.record_type}{' '}
+                        <span className="font-mono font-normal text-muted-foreground">
+                          ({rec.hostname})
+                        </span>
+                      </span>
+                      <Badge
+                        variant={
+                          rec.status === 'verified'
+                            ? 'default'
+                            : rec.status === 'missing'
+                              ? 'destructive'
+                              : 'secondary'
+                        }
+                      >
+                        {rec.status}
+                      </Badge>
+                    </div>
+                    <p className="text-muted-foreground">{rec.detail}</p>
+                    <div className="rounded bg-muted/50 p-2 font-mono text-[11px]">
+                      Expected: {rec.expected_value}
+                    </div>
+                    {rec.found_values.length > 0 && (
+                      <div className="rounded bg-muted/30 p-2 font-mono text-[11px]">
+                        Found: {rec.found_values.join(' | ')}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                Click <strong>Check DNS</strong> to inspect SPF, DKIM, and
+                DMARC records or generate copy-ready TXT instructions for your
+                DNS provider.
+              </p>
+            )}
+          </CardContent>
         </Card>
       )}
 

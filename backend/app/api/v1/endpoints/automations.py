@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+from app.core.auth import AuthPrincipal, require_brand_editor, require_brand_viewer
 from app.db.database import get_db
 from app.models.admin import ActivityLog, Brand, BrandAutomation, BrandList, utc_now
 from app.schemas.admin import (
@@ -22,7 +23,11 @@ from app.schemas.admin import (
     BrandAutomationUpdate,
 )
 
-router = APIRouter(prefix="/brands/{brand_id}/automations", tags=["automations"])
+router = APIRouter(
+    prefix="/brands/{brand_id}/automations",
+    tags=["automations"],
+    dependencies=[Depends(require_brand_viewer)],
+)
 
 
 def _get_brand_or_404(brand_id: int, db: Session) -> Brand:
@@ -203,6 +208,7 @@ def list_brand_automations(
 def create_brand_automation(
     brand_id: int,
     payload: BrandAutomationCreate,
+    _: AuthPrincipal = Depends(require_brand_editor),
     db: Session = Depends(get_db),
 ) -> BrandAutomationRead:
     """Create a new email automation workflow under a brand."""
@@ -266,6 +272,7 @@ def update_brand_automation(
     brand_id: int,
     automation_id: int,
     payload: BrandAutomationUpdate,
+    _: AuthPrincipal = Depends(require_brand_editor),
     db: Session = Depends(get_db),
 ) -> BrandAutomationRead:
     """Persist visual workflow graph changes, trigger settings, or status."""
@@ -310,6 +317,7 @@ def update_brand_automation(
 def duplicate_brand_automation(
     brand_id: int,
     automation_id: int,
+    _: AuthPrincipal = Depends(require_brand_editor),
     db: Session = Depends(get_db),
 ) -> BrandAutomationRead:
     """Clone an existing automation workflow into a new draft."""
@@ -350,6 +358,7 @@ def duplicate_brand_automation(
 def delete_brand_automation(
     brand_id: int,
     automation_id: int,
+    _: AuthPrincipal = Depends(require_brand_editor),
     db: Session = Depends(get_db),
 ) -> None:
     """Delete a brand automation workflow."""
@@ -388,6 +397,7 @@ def simulate_brand_automation(
     brand_id: int,
     automation_id: int,
     payload: AutomationSimulateRequest,
+    _: AuthPrincipal = Depends(require_brand_viewer),
     db: Session = Depends(get_db),
 ) -> AutomationSimulateResponse:
     """Validate and trace an example contact journey through the workflow graph."""

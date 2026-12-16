@@ -5,7 +5,20 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+try:
+    import dns.exception
+    import dns.resolver
+except ImportError:  # pragma: no cover
+    dns = None  # type: ignore[assignment]
+
 from app.api.v1.endpoints.blocklist import find_blocklist_match
+from app.core.auth import (
+    AuthPrincipal,
+    get_current_principal,
+    require_brand_editor,
+    require_brand_viewer,
+    require_global_admin,
+)
 from app.core.security import hash_password
 from app.db.database import get_db
 from app.models.admin import (
@@ -15,17 +28,22 @@ from app.models.admin import (
     BrandList,
     BrandSubscriber,
     BrandTemplate,
+    EmailSendJob,
     ListCustomField,
+    SmtpServer,
+    TrackedLink,
     User,
     utc_now,
 )
 from app.schemas.admin import (
+    AbVariantStat,
     BrandCampaignCreate,
     BrandCampaignRead,
     BrandCampaignUpdate,
     BrandCreate,
     BrandCustomFieldRef,
     BrandDashboardResponse,
+    BrandDomainDnsResponse,
     BrandListCollectionResponse,
     BrandListCreate,
     BrandListRead,
@@ -33,13 +51,30 @@ from app.schemas.admin import (
     BrandRead,
     BrandSubscriberCreate,
     BrandSubscriberRead,
+    BrandTemplateCollectionResponse,
+    BrandTemplateCreate,
+    BrandTemplateRead,
+    BrandTemplateUpdate,
     BrandUpdate,
+    CampaignAbPickWinnerRequest,
+    CampaignAbPickWinnerResponse,
     CampaignAttachment,
+    CampaignRecipientLog,
+    CampaignReportRead,
     CampaignTestSendRequest,
     CampaignTestSendResponse,
+    DnsRecordCheck,
     KpiMetric,
+    ResendUnopenedResponse,
     SegmentEventType,
+    TrackedLinkStat,
     TrafficPoint,
+    WorkerTickResponse,
+)
+from app.services.delivery import (
+    enqueue_campaign_jobs,
+    enqueue_resend_unopened_jobs,
+    process_pending_deliveries,
 )
 
 router = APIRouter(prefix="/brands", tags=["brands"])
@@ -67,13 +102,28 @@ def _validate_logo_value(raw_logo: str) -> str:
     return logo
 
 
+def _validate_smtp_server_id(smtp_server_id: int | None, db: Session) -> int | None:
+    if smtp_server_id is None:
+        return None
+    srv = db.query(SmtpServer).filter(SmtpServer.id == smtp_server_id).first()
+    if not srv:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Selected SMTP relay server was not found.",
+        )
+    return srv.id
+
+
 @router.get("", response_model=BrandListResponse)
 def list_brands(
     search: str | None = Query(default=None, description="Filter by brand, sender, or admin email"),
+    principal: AuthPrincipal = Depends(get_current_principal),
     db: Session = Depends(get_db),
 ) -> BrandListResponse:
-    """Return configured brands ordered newest first."""
+    """Return configured brands ordered newest first (scoped for Brand Admins)."""
     query = db.query(Brand)
+    if principal.assigned_brand_id is not None:
+        query = query.filter(Brand.id == principal.assigned_brand_id)
     if search:
         pattern = f"%{search.strip()}%"
         query = query.filter(
@@ -90,7 +140,11 @@ def list_brands(
 
 
 @router.post("", response_model=BrandRead, status_code=status.HTTP_201_CREATED)
-def create_brand(payload: BrandCreate, db: Session = Depends(get_db)) -> BrandRead:
+def create_brand(
+    payload: BrandCreate,
+    _: AuthPrincipal = Depends(require_global_admin),
+    db: Session = Depends(get_db),
+) -> BrandRead:
     """Create a brand and provision its brand admin user account in one transaction."""
     brand_name = payload.brand_name.strip()
     admin_email = payload.admin_email.lower()
@@ -135,12 +189,15 @@ def create_brand(payload: BrandCreate, db: Session = Depends(get_db)) -> BrandRe
         sending_limit_type=payload.sending_limit_type,
         sending_limit=payload.sending_limit,
         reset_day_of_month=payload.reset_day_of_month,
+        smtp_server_id=_validate_smtp_server_id(payload.smtp_server_id, db),
         admin_user_id=admin_user.id,
         admin_email=admin_email,
         created_at=now,
         updated_at=now,
     )
     db.add(brand)
+    db.flush()
+    admin_user.assigned_brand_id = brand.id
     db.add(
         ActivityLog(
             actor_name="Admin Console",
@@ -163,7 +220,11 @@ def create_brand(payload: BrandCreate, db: Session = Depends(get_db)) -> BrandRe
 
 
 @router.delete("/{brand_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_brand(brand_id: int, db: Session = Depends(get_db)) -> None:
+def delete_brand(
+    brand_id: int,
+    _: AuthPrincipal = Depends(require_global_admin),
+    db: Session = Depends(get_db),
+) -> None:
     """Delete a brand record and log the action."""
     brand = db.query(Brand).filter(Brand.id == brand_id).first()
     if not brand:
@@ -193,7 +254,11 @@ def _get_brand_or_404(brand_id: int, db: Session) -> Brand:
 
 
 @router.get("/{brand_id}", response_model=BrandRead)
-def get_brand(brand_id: int, db: Session = Depends(get_db)) -> BrandRead:
+def get_brand(
+    brand_id: int,
+    _: AuthPrincipal = Depends(require_brand_viewer),
+    db: Session = Depends(get_db),
+) -> BrandRead:
     """Retrieve a single brand by ID."""
     return _get_brand_or_404(brand_id, db)
 
@@ -253,6 +318,12 @@ def serialize_campaign(campaign: BrandCampaign) -> BrandCampaignRead:
         check_broken_links=campaign.check_broken_links,
         body_html=campaign.body_html,
         plain_text=campaign.plain_text,
+        is_ab_test=campaign.is_ab_test,
+        ab_variant_b_subject=campaign.ab_variant_b_subject,
+        ab_variant_b_body_html=campaign.ab_variant_b_body_html,
+        ab_sample_percent=campaign.ab_sample_percent,
+        ab_winner_metric=campaign.ab_winner_metric,  # type: ignore[arg-type]
+        ab_winner_variant=campaign.ab_winner_variant,  # type: ignore[arg-type]
         list_ids=list_ids,
         scheduled_at=campaign.scheduled_at,
         status=campaign.status,  # type: ignore[arg-type]
@@ -472,7 +543,11 @@ def _serialize_brand_lists(brand_id: int, db: Session) -> list[BrandListRead]:
 
 
 @router.get("/{brand_id}/dashboard", response_model=BrandDashboardResponse)
-def get_brand_dashboard(brand_id: int, db: Session = Depends(get_db)) -> BrandDashboardResponse:
+def get_brand_dashboard(
+    brand_id: int,
+    _: AuthPrincipal = Depends(require_brand_viewer),
+    db: Session = Depends(get_db),
+) -> BrandDashboardResponse:
     """Return brand-specific dashboard KPIs, traffic, campaigns, subscribers, and activity."""
     brand = _get_brand_or_404(brand_id, db)
 
@@ -576,7 +651,10 @@ def get_brand_dashboard(brand_id: int, db: Session = Depends(get_db)) -> BrandDa
 
 @router.patch("/{brand_id}", response_model=BrandRead)
 def update_brand(
-    brand_id: int, payload: BrandUpdate, db: Session = Depends(get_db)
+    brand_id: int,
+    payload: BrandUpdate,
+    _: AuthPrincipal = Depends(require_brand_editor),
+    db: Session = Depends(get_db),
 ) -> BrandRead:
     """Update a brand's sender configuration and sending limits."""
     brand = _get_brand_or_404(brand_id, db)
@@ -602,6 +680,7 @@ def update_brand(
     brand.sending_limit_type = payload.sending_limit_type
     brand.sending_limit = payload.sending_limit
     brand.reset_day_of_month = payload.reset_day_of_month
+    brand.smtp_server_id = _validate_smtp_server_id(payload.smtp_server_id, db)
     brand.updated_at = utc_now()
 
     db.add(
@@ -626,7 +705,10 @@ def update_brand(
     status_code=status.HTTP_201_CREATED,
 )
 def create_brand_campaign(
-    brand_id: int, payload: BrandCampaignCreate, db: Session = Depends(get_db)
+    brand_id: int,
+    payload: BrandCampaignCreate,
+    _: AuthPrincipal = Depends(require_brand_editor),
+    db: Session = Depends(get_db),
 ) -> BrandCampaignRead:
     """Create a campaign inside a brand workspace."""
     brand = _get_brand_or_404(brand_id, db)
@@ -662,15 +744,25 @@ def create_brand_campaign(
         check_broken_links=payload.check_broken_links,
         body_html=payload.body_html,
         plain_text=payload.plain_text,
+        is_ab_test=payload.is_ab_test,
+        ab_variant_b_subject=payload.ab_variant_b_subject.strip(),
+        ab_variant_b_body_html=payload.ab_variant_b_body_html,
+        ab_sample_percent=payload.ab_sample_percent,
+        ab_winner_metric=payload.ab_winner_metric,
+        ab_winner_variant="",
         list_ids_json=json.dumps(payload.list_ids),
         scheduled_at=payload.scheduled_at.strip(),
         status=payload.status,
         recipients_count=recipients_count,
-        open_rate="42.8%" if payload.status == "sent" else "0.0%",
-        click_rate="8.4%" if payload.status == "sent" else "0.0%",
+        open_rate="0.0%",
+        click_rate="0.0%",
         created_at=now,
     )
     db.add(campaign)
+    db.flush()
+
+    if payload.status == "sent":
+        enqueue_campaign_jobs(brand, campaign, db)
 
     if payload.save_as_template:
         db.add(
@@ -704,6 +796,7 @@ def update_brand_campaign(
     brand_id: int,
     campaign_id: int,
     payload: BrandCampaignUpdate,
+    _: AuthPrincipal = Depends(require_brand_editor),
     db: Session = Depends(get_db),
 ) -> BrandCampaignRead:
     """Update an existing campaign draft, schedule it, or launch it."""
@@ -746,13 +839,18 @@ def update_brand_campaign(
     campaign.check_broken_links = payload.check_broken_links
     campaign.body_html = payload.body_html
     campaign.plain_text = payload.plain_text
+    campaign.is_ab_test = payload.is_ab_test
+    campaign.ab_variant_b_subject = payload.ab_variant_b_subject.strip()
+    campaign.ab_variant_b_body_html = payload.ab_variant_b_body_html
+    campaign.ab_sample_percent = payload.ab_sample_percent
+    campaign.ab_winner_metric = payload.ab_winner_metric
     campaign.list_ids_json = json.dumps(payload.list_ids)
     campaign.scheduled_at = payload.scheduled_at.strip()
     campaign.status = payload.status
     campaign.recipients_count = recipients_count
     if payload.status == "sent" and not was_sent:
-        campaign.open_rate = "42.8%"
-        campaign.click_rate = "8.4%"
+        db.flush()
+        enqueue_campaign_jobs(brand, campaign, db)
 
     if payload.save_as_template:
         existing_tpl = (
@@ -801,6 +899,7 @@ def test_send_brand_campaign(
     brand_id: int,
     campaign_id: int,
     payload: CampaignTestSendRequest,
+    _: AuthPrincipal = Depends(require_brand_editor),
     db: Session = Depends(get_db),
 ) -> CampaignTestSendResponse:
     """Send a test newsletter preview for a saved campaign."""
@@ -833,9 +932,34 @@ def test_send_brand_campaign(
     )
 
 
+@router.post("/{brand_id}/campaigns/{campaign_id}/dispatch", response_model=WorkerTickResponse)
+def dispatch_brand_campaign(
+    brand_id: int,
+    campaign_id: int,
+    _: AuthPrincipal = Depends(require_brand_editor),
+    db: Session = Depends(get_db),
+) -> WorkerTickResponse:
+    """Enqueue campaign recipients and run a delivery worker dispatch pass."""
+    brand = _get_brand_or_404(brand_id, db)
+    campaign = (
+        db.query(BrandCampaign)
+        .filter(BrandCampaign.id == campaign_id, BrandCampaign.brand_id == brand.id)
+        .first()
+    )
+    if not campaign:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Campaign not found.")
+    campaign.status = "sent"
+    enqueue_campaign_jobs(brand, campaign, db)
+    db.commit()
+    stats = process_pending_deliveries(db)
+    return WorkerTickResponse(**stats)
+
+
 @router.get("/{brand_id}/custom-fields", response_model=list[BrandCustomFieldRef])
 def list_brand_custom_fields(
-    brand_id: int, db: Session = Depends(get_db)
+    brand_id: int,
+    _: AuthPrincipal = Depends(require_brand_viewer),
+    db: Session = Depends(get_db),
 ) -> list[BrandCustomFieldRef]:
     """Return all custom fields across a brand's lists for personalization tag reference."""
     _get_brand_or_404(brand_id, db)
@@ -864,7 +988,10 @@ def list_brand_custom_fields(
     status_code=status.HTTP_201_CREATED,
 )
 def create_brand_subscriber(
-    brand_id: int, payload: BrandSubscriberCreate, db: Session = Depends(get_db)
+    brand_id: int,
+    payload: BrandSubscriberCreate,
+    _: AuthPrincipal = Depends(require_brand_editor),
+    db: Session = Depends(get_db),
 ) -> BrandSubscriberRead:
     """Add a subscriber to a brand workspace."""
     brand = _get_brand_or_404(brand_id, db)
@@ -939,6 +1066,7 @@ def create_brand_subscriber(
 def list_brand_lists(
     brand_id: int,
     search: str | None = Query(default=None, description="Filter by list name"),
+    _: AuthPrincipal = Depends(require_brand_viewer),
     db: Session = Depends(get_db),
 ) -> BrandListCollectionResponse:
     """List mailing lists configured for a brand."""
@@ -956,7 +1084,10 @@ def list_brand_lists(
     status_code=status.HTTP_201_CREATED,
 )
 def create_brand_list(
-    brand_id: int, payload: BrandListCreate, db: Session = Depends(get_db)
+    brand_id: int,
+    payload: BrandListCreate,
+    _: AuthPrincipal = Depends(require_brand_editor),
+    db: Session = Depends(get_db),
 ) -> BrandListRead:
     """Create a new mailing list under a brand."""
     brand = _get_brand_or_404(brand_id, db)
@@ -1033,6 +1164,7 @@ def create_brand_list(
 def sync_brand_segment_list(
     brand_id: int,
     list_id: int,
+    _: AuthPrincipal = Depends(require_brand_editor),
     db: Session = Depends(get_db),
 ) -> BrandListRead:
     """Re-sync matching subscribers into a Segment-backed list."""
@@ -1069,7 +1201,10 @@ def sync_brand_segment_list(
 
 @router.delete("/{brand_id}/lists/{list_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_brand_list(
-    brand_id: int, list_id: int, db: Session = Depends(get_db)
+    brand_id: int,
+    list_id: int,
+    _: AuthPrincipal = Depends(require_brand_editor),
+    db: Session = Depends(get_db),
 ) -> None:
     """Remove a mailing list from a brand."""
     brand = _get_brand_or_404(brand_id, db)
@@ -1095,3 +1230,490 @@ def delete_brand_list(
         )
     )
     db.commit()
+
+
+@router.get("/{brand_id}/templates", response_model=BrandTemplateCollectionResponse)
+def list_brand_templates(
+    brand_id: int,
+    search: str | None = Query(default=None),
+    _: AuthPrincipal = Depends(require_brand_viewer),
+    db: Session = Depends(get_db),
+) -> BrandTemplateCollectionResponse:
+    """List saved reusable email templates for a brand."""
+    _get_brand_or_404(brand_id, db)
+    query = db.query(BrandTemplate).filter(BrandTemplate.brand_id == brand_id)
+    if search:
+        pattern = f"%{search.strip()}%"
+        query = query.filter(
+            or_(BrandTemplate.name.ilike(pattern), BrandTemplate.subject.ilike(pattern))
+        )
+    items = query.order_by(BrandTemplate.created_at.desc(), BrandTemplate.id.desc()).all()
+    return BrandTemplateCollectionResponse(items=items, total=len(items))
+
+
+@router.post(
+    "/{brand_id}/templates",
+    response_model=BrandTemplateRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_brand_template(
+    brand_id: int,
+    payload: BrandTemplateCreate,
+    _: AuthPrincipal = Depends(require_brand_editor),
+    db: Session = Depends(get_db),
+) -> BrandTemplateRead:
+    """Create a reusable email template inside a brand."""
+    brand = _get_brand_or_404(brand_id, db)
+    now = utc_now()
+    tpl = BrandTemplate(
+        brand_id=brand.id,
+        name=payload.name.strip(),
+        subject=payload.subject.strip(),
+        body_html=payload.body_html,
+        created_at=now,
+    )
+    db.add(tpl)
+    db.add(
+        ActivityLog(
+            actor_name=brand.from_name,
+            actor_email=brand.admin_email,
+            action="Created email template",
+            target=f"{brand.brand_name}: {tpl.name}",
+            status="success",
+            details=f"Subject={tpl.subject}",
+            created_at=now,
+        )
+    )
+    db.commit()
+    db.refresh(tpl)
+    return tpl
+
+
+@router.patch("/{brand_id}/templates/{template_id}", response_model=BrandTemplateRead)
+def update_brand_template(
+    brand_id: int,
+    template_id: int,
+    payload: BrandTemplateUpdate,
+    _: AuthPrincipal = Depends(require_brand_editor),
+    db: Session = Depends(get_db),
+) -> BrandTemplateRead:
+    """Update an existing brand email template."""
+    _get_brand_or_404(brand_id, db)
+    tpl = (
+        db.query(BrandTemplate)
+        .filter(BrandTemplate.id == template_id, BrandTemplate.brand_id == brand_id)
+        .first()
+    )
+    if not tpl:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found.")
+    tpl.name = payload.name.strip()
+    tpl.subject = payload.subject.strip()
+    tpl.body_html = payload.body_html
+    db.commit()
+    db.refresh(tpl)
+    return tpl
+
+
+@router.post(
+    "/{brand_id}/templates/{template_id}/duplicate",
+    response_model=BrandTemplateRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def duplicate_brand_template(
+    brand_id: int,
+    template_id: int,
+    _: AuthPrincipal = Depends(require_brand_editor),
+    db: Session = Depends(get_db),
+) -> BrandTemplateRead:
+    """Duplicate a saved template for rapid campaign iteration."""
+    _get_brand_or_404(brand_id, db)
+    tpl = (
+        db.query(BrandTemplate)
+        .filter(BrandTemplate.id == template_id, BrandTemplate.brand_id == brand_id)
+        .first()
+    )
+    if not tpl:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found.")
+    copy = BrandTemplate(
+        brand_id=brand_id,
+        name=f"{tpl.name} (Copy)",
+        subject=tpl.subject,
+        body_html=tpl.body_html,
+        created_at=utc_now(),
+    )
+    db.add(copy)
+    db.commit()
+    db.refresh(copy)
+    return copy
+
+
+@router.delete("/{brand_id}/templates/{template_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_brand_template(
+    brand_id: int,
+    template_id: int,
+    _: AuthPrincipal = Depends(require_brand_editor),
+    db: Session = Depends(get_db),
+) -> None:
+    """Delete a saved email template."""
+    _get_brand_or_404(brand_id, db)
+    tpl = (
+        db.query(BrandTemplate)
+        .filter(BrandTemplate.id == template_id, BrandTemplate.brand_id == brand_id)
+        .first()
+    )
+    if not tpl:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Template not found.")
+    db.delete(tpl)
+    db.commit()
+
+
+@router.get("/{brand_id}/campaigns/{campaign_id}/report", response_model=CampaignReportRead)
+def get_campaign_report(
+    brand_id: int,
+    campaign_id: int,
+    _: AuthPrincipal = Depends(require_brand_viewer),
+    db: Session = Depends(get_db),
+) -> CampaignReportRead:
+    """Return full delivery, open, click, link performance, A/B variant stats, and recipient logs."""
+    _get_brand_or_404(brand_id, db)
+    campaign = (
+        db.query(BrandCampaign)
+        .filter(BrandCampaign.id == campaign_id, BrandCampaign.brand_id == brand_id)
+        .first()
+    )
+    if not campaign:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Campaign not found.")
+
+    jobs = (
+        db.query(EmailSendJob)
+        .filter(EmailSendJob.campaign_id == campaign.id)
+        .order_by(EmailSendJob.id.desc())
+        .all()
+    )
+    total_jobs = len(jobs)
+    sent_jobs = [j for j in jobs if j.status in {"sent", "bounced", "complained"}]
+    sent_count = sum(1 for j in jobs if j.status == "sent")
+    queued_count = sum(1 for j in jobs if j.status == "queued")
+    failed_count = sum(1 for j in jobs if j.status == "failed")
+    bounced_count = sum(1 for j in jobs if j.status == "bounced")
+    spam_count = sum(1 for j in jobs if j.status == "complained")
+
+    denom = len(sent_jobs) or total_jobs or 1
+    delivery_rate_pct = round((sent_count / (total_jobs or 1)) * 100, 1) if total_jobs else 0.0
+
+    unique_opens = sum(1 for j in jobs if j.opened_at is not None)
+    unique_clicks = sum(1 for j in jobs if j.clicked_at is not None)
+    unopened_count = sum(1 for j in jobs if j.status == "sent" and j.opened_at is None)
+
+    open_rate_pct = round((unique_opens / denom) * 100, 1) if total_jobs else 0.0
+    click_rate_pct = round((unique_clicks / denom) * 100, 1) if total_jobs else 0.0
+
+    # Aggregate unsubscribed subscribers linked to jobs in this campaign
+    sub_ids = [j.subscriber_id for j in jobs if j.subscriber_id is not None]
+    unsubscribed_count = (
+        db.query(BrandSubscriber)
+        .filter(
+            BrandSubscriber.id.in_(sub_ids),
+            BrandSubscriber.status == "unsubscribed",
+        )
+        .count()
+        if sub_ids
+        else 0
+    )
+
+    tracked_links = (
+        db.query(TrackedLink)
+        .filter(TrackedLink.campaign_id == campaign.id)
+        .all()
+    )
+    link_map: dict[str, dict[str, int]] = {}
+    total_clicks = 0
+    for tl in tracked_links:
+        total_clicks += tl.click_count
+        bucket = link_map.setdefault(tl.destination_url, {"total": 0, "unique": 0})
+        bucket["total"] += tl.click_count
+        if tl.click_count > 0:
+            bucket["unique"] += 1
+
+    top_links = [
+        TrackedLinkStat(
+            destination_url=url,
+            total_clicks=vals["total"],
+            unique_clicks=vals["unique"],
+        )
+        for url, vals in sorted(
+            link_map.items(), key=lambda item: (-item[1]["total"], -item[1]["unique"], item[0])
+        )[:15]
+    ]
+
+    ab_variants: list[AbVariantStat] = []
+    if campaign.is_ab_test:
+        for var in ("A", "B"):
+            var_jobs = [j for j in jobs if j.variant == var]
+            var_denom = len(var_jobs) or 1
+            var_opens = sum(1 for j in var_jobs if j.opened_at is not None)
+            var_clicks = sum(1 for j in var_jobs if j.clicked_at is not None)
+            ab_variants.append(
+                AbVariantStat(
+                    variant=var,  # type: ignore[arg-type]
+                    subject=(
+                        campaign.ab_variant_b_subject or campaign.subject
+                        if var == "B"
+                        else campaign.subject
+                    ),
+                    sent_count=len(var_jobs),
+                    unique_opens=var_opens,
+                    unique_clicks=var_clicks,
+                    open_rate_pct=round((var_opens / var_denom) * 100, 1) if var_jobs else 0.0,
+                    click_rate_pct=round((var_clicks / var_denom) * 100, 1) if var_jobs else 0.0,
+                )
+            )
+
+    recent_logs = [
+        CampaignRecipientLog(
+            id=j.id,
+            recipient_email=j.recipient_email,
+            variant=j.variant,
+            status=j.status,
+            opened_at=j.opened_at,
+            clicked_at=j.clicked_at,
+            sent_at=j.sent_at,
+            last_error=j.last_error,
+        )
+        for j in jobs[:50]
+    ]
+
+    return CampaignReportRead(
+        campaign=serialize_campaign(campaign),
+        total_jobs=total_jobs,
+        sent_count=sent_count,
+        queued_count=queued_count,
+        failed_count=failed_count,
+        delivery_rate_pct=delivery_rate_pct,
+        unique_opens=unique_opens,
+        total_opens=unique_opens,
+        open_rate_pct=open_rate_pct,
+        unique_clicks=unique_clicks,
+        total_clicks=total_clicks,
+        click_rate_pct=click_rate_pct,
+        bounced_count=bounced_count,
+        unsubscribed_count=unsubscribed_count,
+        spam_count=spam_count,
+        unopened_count=unopened_count,
+        top_links=top_links,
+        ab_variants=ab_variants,
+        recent_logs=recent_logs,
+    )
+
+
+@router.post(
+    "/{brand_id}/campaigns/{campaign_id}/resend-unopened",
+    response_model=ResendUnopenedResponse,
+)
+def resend_campaign_to_unopened(
+    brand_id: int,
+    campaign_id: int,
+    _: AuthPrincipal = Depends(require_brand_editor),
+    db: Session = Depends(get_db),
+) -> ResendUnopenedResponse:
+    """Queue a fresh delivery to active subscribers who have not opened the campaign."""
+    brand = _get_brand_or_404(brand_id, db)
+    campaign = (
+        db.query(BrandCampaign)
+        .filter(BrandCampaign.id == campaign_id, BrandCampaign.brand_id == brand.id)
+        .first()
+    )
+    if not campaign:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Campaign not found.")
+
+    queued = enqueue_resend_unopened_jobs(brand, campaign, db)
+    db.add(
+        ActivityLog(
+            actor_name=brand.from_name,
+            actor_email=brand.admin_email,
+            action="Queued resend to unopened subscribers",
+            target=f"{brand.brand_name}: {campaign.subject}",
+            status="success" if queued > 0 else "warning",
+            details=f"Queued {queued} unopened recipient(s).",
+            created_at=utc_now(),
+        )
+    )
+    db.commit()
+    return ResendUnopenedResponse(
+        campaign_id=campaign.id,
+        queued_count=queued,
+        message=(
+            f"Queued {queued} follow-up send(s) to unopened subscribers."
+            if queued > 0
+            else "No unopened sent recipients matched for follow-up."
+        ),
+    )
+
+
+@router.post(
+    "/{brand_id}/campaigns/{campaign_id}/ab-winner",
+    response_model=CampaignAbPickWinnerResponse,
+)
+def pick_campaign_ab_winner(
+    brand_id: int,
+    campaign_id: int,
+    payload: CampaignAbPickWinnerRequest,
+    _: AuthPrincipal = Depends(require_brand_editor),
+    db: Session = Depends(get_db),
+) -> CampaignAbPickWinnerResponse:
+    """Select an A/B split test winning variant and queue remaining list subscribers."""
+    brand = _get_brand_or_404(brand_id, db)
+    campaign = (
+        db.query(BrandCampaign)
+        .filter(BrandCampaign.id == campaign_id, BrandCampaign.brand_id == brand.id)
+        .first()
+    )
+    if not campaign:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Campaign not found.")
+    if not campaign.is_ab_test:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="This campaign is not configured as an A/B split test.",
+        )
+
+    campaign.ab_winner_variant = payload.winner_variant
+    campaign.status = "sent"
+    db.flush()
+    queued_remaining = enqueue_campaign_jobs(brand, campaign, db)
+    db.add(
+        ActivityLog(
+            actor_name=brand.from_name,
+            actor_email=brand.admin_email,
+            action=f"Selected A/B winner Variant {payload.winner_variant}",
+            target=f"{brand.brand_name}: {campaign.subject}",
+            status="success",
+            details=f"Queued {queued_remaining} remaining list subscriber(s).",
+            created_at=utc_now(),
+        )
+    )
+    db.commit()
+    return CampaignAbPickWinnerResponse(
+        campaign_id=campaign.id,
+        winner_variant=payload.winner_variant,
+        queued_remaining=queued_remaining,
+        message=f"Variant {payload.winner_variant} selected as winner; queued {queued_remaining} remaining recipient(s).",
+    )
+
+
+def _lookup_txt_records(hostname: str) -> tuple[list[str], bool]:
+    """Query DNS TXT records using dnspython with graceful offline/timeout fallback."""
+    if dns is None:
+        return [], False
+    try:
+        resolver = dns.resolver.Resolver(configure=True)
+        resolver.lifetime = 1.5
+        resolver.timeout = 1.5
+        answers = resolver.resolve(hostname, "TXT")
+        values: list[str] = []
+        for rdata in answers:
+            joined = "".join(
+                part.decode("utf-8", errors="ignore") if isinstance(part, bytes) else str(part)
+                for part in rdata.strings
+            )
+            values.append(joined)
+        return values, True
+    except dns.resolver.NXDOMAIN:
+        return [], True
+    except dns.resolver.NoAnswer:
+        return [], True
+    except (dns.exception.DNSException, OSError):
+        return [], False
+
+
+@router.get("/{brand_id}/domain-dns-check", response_model=BrandDomainDnsResponse)
+def check_brand_domain_dns(
+    brand_id: int,
+    dkim_selector: str = Query(default="inboxy", min_length=1, max_length=64),
+    _: AuthPrincipal = Depends(require_brand_viewer),
+    db: Session = Depends(get_db),
+) -> BrandDomainDnsResponse:
+    """Inspect SPF, DKIM, and DMARC TXT DNS records for the brand's From Email domain."""
+    brand = _get_brand_or_404(brand_id, db)
+    domain = brand.from_email.split("@")[-1].strip().lower()
+    now = utc_now()
+
+    expected_spf = "v=spf1 include:amazonses.com ~all"
+    expected_dkim = "v=DKIM1; k=rsa; p=<YOUR_PUBLIC_KEY>"
+    expected_dmarc = f"v=DMARC1; p=quarantine; rua=mailto:{brand.reply_to_email}"
+
+    spf_values, spf_ok = _lookup_txt_records(domain)
+    dkim_host = f"{dkim_selector.strip()}._domainkey.{domain}"
+    dkim_values, dkim_ok = _lookup_txt_records(dkim_host)
+    dmarc_host = f"_dmarc.{domain}"
+    dmarc_values, dmarc_ok = _lookup_txt_records(dmarc_host)
+
+    resolver_available = spf_ok or dkim_ok or dmarc_ok
+
+    def _build_record(
+        rtype: str,
+        host: str,
+        expected: str,
+        found: list[str],
+        prefix: str,
+        resolved: bool,
+    ) -> DnsRecordCheck:
+        matching = [v for v in found if prefix.lower() in v.lower()]
+        if not resolved and not found:
+            return DnsRecordCheck(
+                record_type=rtype,  # type: ignore[arg-type]
+                hostname=host,
+                expected_value=expected,
+                found_values=[],
+                status="offline",
+                detail="Live DNS lookup unavailable from this network environment. Publish this TXT record at your DNS host.",
+            )
+        if matching:
+            return DnsRecordCheck(
+                record_type=rtype,  # type: ignore[arg-type]
+                hostname=host,
+                expected_value=expected,
+                found_values=matching,
+                status="verified",
+                detail=f"{rtype} TXT record detected on {host}.",
+            )
+        if found:
+            return DnsRecordCheck(
+                record_type=rtype,  # type: ignore[arg-type]
+                hostname=host,
+                expected_value=expected,
+                found_values=found,
+                status="warning",
+                detail=f"TXT records exist on {host}, but none start with '{prefix}'.",
+            )
+        return DnsRecordCheck(
+            record_type=rtype,  # type: ignore[arg-type]
+            hostname=host,
+            expected_value=expected,
+            found_values=[],
+            status="missing",
+            detail=f"No {rtype} TXT record found for {host}.",
+        )
+
+    records = [
+        _build_record("SPF", domain, expected_spf, spf_values, "v=spf1", spf_ok),
+        _build_record("DKIM", dkim_host, expected_dkim, dkim_values, "v=dkim1", dkim_ok),
+        _build_record("DMARC", dmarc_host, expected_dmarc, dmarc_values, "v=dmarc1", dmarc_ok),
+    ]
+
+    if not resolver_available:
+        overall = "offline"
+    elif all(r.status == "verified" for r in records):
+        overall = "verified"
+    elif any(r.status == "verified" for r in records):
+        overall = "partial"
+    else:
+        overall = "unverified"
+
+    return BrandDomainDnsResponse(
+        brand_id=brand.id,
+        domain=domain,
+        checked_at=now,
+        resolver_available=resolver_available,
+        overall_status=overall,  # type: ignore[arg-type]
+        records=records,
+    )

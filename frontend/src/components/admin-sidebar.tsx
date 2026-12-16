@@ -6,8 +6,10 @@ import {
   Building2,
   ChevronsUpDown,
   Command,
+  FileCode2,
   LayoutDashboard,
   ListChecks,
+  LogOut,
   Mail,
   Server,
   Settings,
@@ -40,12 +42,14 @@ import {
   SidebarMenuItem,
   SidebarRail,
 } from '@/components/ui/sidebar'
-import type { Brand } from '@/lib/api'
+import type { AuthUser, Brand } from '@/lib/api'
 import { buildPath, type AdminSection, type BrandSection } from '@/lib/router'
 
 export type { AdminSection, BrandSection }
 
 interface AdminSidebarProps {
+  currentUser: AuthUser | null
+  onLogout: () => void
   activeSection: AdminSection
   onNavigate: (section: AdminSection) => void
   selectedBrand: Brand | null
@@ -75,6 +79,7 @@ const brandNavItems: Array<{
 }> = [
   { id: 'brand-overview', label: 'Brand Overview', icon: LayoutDashboard },
   { id: 'brand-campaigns', label: 'Campaigns', icon: Mail },
+  { id: 'brand-templates', label: 'Templates', icon: FileCode2 },
   { id: 'brand-lists', label: 'Lists', icon: ListChecks },
   { id: 'brand-subscribers', label: 'Subscribers', icon: UserCheck },
   { id: 'brand-automations', label: 'Automations', icon: Workflow },
@@ -110,6 +115,8 @@ function handleSpaAnchorClick(
 }
 
 export function AdminSidebar({
+  currentUser,
+  onLogout,
   activeSection,
   onNavigate,
   selectedBrand,
@@ -119,6 +126,16 @@ export function AdminSidebar({
   workspaceName,
   apiOnline,
 }: AdminSidebarProps) {
+  const isBrandRestricted =
+    currentUser?.assigned_brand_id !== null &&
+    currentUser?.assigned_brand_id !== undefined
+  const isGlobalAdmin = currentUser?.role === 'admin' && !isBrandRestricted
+  const displayName =
+    currentUser?.name ||
+    (selectedBrand ? `${selectedBrand.brand_name} Admin` : 'Admin')
+  const displayEmail =
+    currentUser?.email ||
+    (selectedBrand ? selectedBrand.admin_email : 'admin@inboxy.dev')
   return (
     <Sidebar collapsible="icon" variant="inset">
       <SidebarHeader>
@@ -233,27 +250,29 @@ export function AdminSidebar({
               </SidebarGroupContent>
             </SidebarGroup>
 
-            <SidebarGroup>
-              <SidebarGroupLabel>Portal</SidebarGroupLabel>
-              <SidebarGroupContent>
-                <SidebarMenu>
-                  <SidebarMenuItem>
-                    <SidebarMenuButton
-                      tooltip="Back to All Brands"
-                      render={
-                        <a
-                          href={buildPath({ kind: 'global', section: 'brands' })}
-                          onClick={(e) => handleSpaAnchorClick(e, onExitBrand)}
-                        />
-                      }
-                    >
-                      <ArrowLeft aria-hidden="true" />
-                      <span>All Brands</span>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                </SidebarMenu>
-              </SidebarGroupContent>
-            </SidebarGroup>
+            {!isBrandRestricted && (
+              <SidebarGroup>
+                <SidebarGroupLabel>Portal</SidebarGroupLabel>
+                <SidebarGroupContent>
+                  <SidebarMenu>
+                    <SidebarMenuItem>
+                      <SidebarMenuButton
+                        tooltip="Back to All Brands"
+                        render={
+                          <a
+                            href={buildPath({ kind: 'global', section: 'brands' })}
+                            onClick={(e) => handleSpaAnchorClick(e, onExitBrand)}
+                          />
+                        }
+                      >
+                        <ArrowLeft aria-hidden="true" />
+                        <span>All Brands</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  </SidebarMenu>
+                </SidebarGroupContent>
+              </SidebarGroup>
+            )}
           </>
         ) : (
           <>
@@ -292,108 +311,110 @@ export function AdminSidebar({
               </SidebarGroupContent>
             </SidebarGroup>
 
-            <SidebarGroup>
-              <SidebarGroupLabel>System</SidebarGroupLabel>
-              <SidebarGroupContent>
-                <SidebarMenu>
-                  <SidebarMenuItem>
-                    <SidebarMenuButton
-                      isActive={activeSection === 'system-settings'}
-                      aria-current={
-                        activeSection === 'system-settings' ? 'page' : undefined
-                      }
-                      tooltip="System Settings"
-                      render={
-                        <a
-                          href={buildPath({
-                            kind: 'global',
-                            section: 'system-settings',
-                          })}
-                          onClick={(e) =>
-                            handleSpaAnchorClick(e, () =>
-                              onNavigate('system-settings')
-                            )
-                          }
-                        />
-                      }
-                    >
-                      <SlidersHorizontal aria-hidden="true" />
-                      <span>System Settings</span>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                  <SidebarMenuItem>
-                    <SidebarMenuButton
-                      isActive={activeSection === 'smtp-servers'}
-                      aria-current={
-                        activeSection === 'smtp-servers' ? 'page' : undefined
-                      }
-                      tooltip="SMTP Servers"
-                      render={
-                        <a
-                          href={buildPath({
-                            kind: 'global',
-                            section: 'smtp-servers',
-                          })}
-                          onClick={(e) =>
-                            handleSpaAnchorClick(e, () =>
-                              onNavigate('smtp-servers')
-                            )
-                          }
-                        />
-                      }
-                    >
-                      <Server aria-hidden="true" />
-                      <span>SMTP Servers</span>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                  <SidebarMenuItem>
-                    <SidebarMenuButton
-                      tooltip={
-                        apiOnline === true
-                          ? 'FastAPI connected'
-                          : apiOnline === false
-                            ? 'FastAPI offline'
-                            : 'Checking FastAPI...'
-                      }
-                      render={
-                        <a
-                          href={buildPath({
-                            kind: 'global',
-                            section: 'system-settings',
-                          })}
-                          onClick={(e) =>
-                            handleSpaAnchorClick(e, () =>
-                              onNavigate('system-settings')
-                            )
-                          }
-                        />
-                      }
-                    >
-                      <ShieldCheck aria-hidden="true" />
-                      <span className="flex flex-1 items-center justify-between gap-2">
-                        <span>API Status</span>
-                        <span
-                          className={`inline-block size-2 rounded-full ${
-                            apiOnline === true
-                              ? 'bg-emerald-500'
-                              : apiOnline === false
-                                ? 'bg-destructive'
-                                : 'bg-amber-500'
-                          }`}
-                          aria-label={
-                            apiOnline === true
-                              ? 'Connected'
-                              : apiOnline === false
-                                ? 'Disconnected'
-                                : 'Checking'
-                          }
-                        />
-                      </span>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                </SidebarMenu>
-              </SidebarGroupContent>
-            </SidebarGroup>
+            {isGlobalAdmin && (
+              <SidebarGroup>
+                <SidebarGroupLabel>System</SidebarGroupLabel>
+                <SidebarGroupContent>
+                  <SidebarMenu>
+                    <SidebarMenuItem>
+                      <SidebarMenuButton
+                        isActive={activeSection === 'system-settings'}
+                        aria-current={
+                          activeSection === 'system-settings' ? 'page' : undefined
+                        }
+                        tooltip="System Settings"
+                        render={
+                          <a
+                            href={buildPath({
+                              kind: 'global',
+                              section: 'system-settings',
+                            })}
+                            onClick={(e) =>
+                              handleSpaAnchorClick(e, () =>
+                                onNavigate('system-settings')
+                              )
+                            }
+                          />
+                        }
+                      >
+                        <SlidersHorizontal aria-hidden="true" />
+                        <span>System Settings</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                    <SidebarMenuItem>
+                      <SidebarMenuButton
+                        isActive={activeSection === 'smtp-servers'}
+                        aria-current={
+                          activeSection === 'smtp-servers' ? 'page' : undefined
+                        }
+                        tooltip="SMTP Servers"
+                        render={
+                          <a
+                            href={buildPath({
+                              kind: 'global',
+                              section: 'smtp-servers',
+                            })}
+                            onClick={(e) =>
+                              handleSpaAnchorClick(e, () =>
+                                onNavigate('smtp-servers')
+                              )
+                            }
+                          />
+                        }
+                      >
+                        <Server aria-hidden="true" />
+                        <span>SMTP Servers</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                    <SidebarMenuItem>
+                      <SidebarMenuButton
+                        tooltip={
+                          apiOnline === true
+                            ? 'FastAPI connected'
+                            : apiOnline === false
+                              ? 'FastAPI offline'
+                              : 'Checking FastAPI...'
+                        }
+                        render={
+                          <a
+                            href={buildPath({
+                              kind: 'global',
+                              section: 'system-settings',
+                            })}
+                            onClick={(e) =>
+                              handleSpaAnchorClick(e, () =>
+                                onNavigate('system-settings')
+                              )
+                            }
+                          />
+                        }
+                      >
+                        <ShieldCheck aria-hidden="true" />
+                        <span className="flex flex-1 items-center justify-between gap-2">
+                          <span>API Status</span>
+                          <span
+                            className={`inline-block size-2 rounded-full ${
+                              apiOnline === true
+                                ? 'bg-emerald-500'
+                                : apiOnline === false
+                                  ? 'bg-destructive'
+                                  : 'bg-amber-500'
+                            }`}
+                            aria-label={
+                              apiOnline === true
+                                ? 'Connected'
+                                : apiOnline === false
+                                  ? 'Disconnected'
+                                  : 'Checking'
+                            }
+                          />
+                        </span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  </SidebarMenu>
+                </SidebarGroupContent>
+              </SidebarGroup>
+            )}
           </>
         )}
       </SidebarContent>
@@ -412,21 +433,13 @@ export function AdminSidebar({
               >
                 <Avatar className="size-8 rounded-lg">
                   <AvatarFallback className="rounded-lg">
-                    {selectedBrand
-                      ? brandInitials(selectedBrand.brand_name)
-                      : 'ML'}
+                    {brandInitials(displayName)}
                   </AvatarFallback>
                 </Avatar>
                 <div className="grid flex-1 text-left text-sm leading-tight">
-                  <span className="truncate font-semibold">
-                    {selectedBrand
-                      ? `${selectedBrand.brand_name} Admin`
-                      : 'Maya Lin'}
-                  </span>
+                  <span className="truncate font-semibold">{displayName}</span>
                   <span className="truncate text-xs text-muted-foreground">
-                    {selectedBrand
-                      ? selectedBrand.admin_email
-                      : 'maya.lin@inboxy.dev'}
+                    {displayEmail}
                   </span>
                 </div>
                 <ChevronsUpDown className="ml-auto size-4" aria-hidden="true" />
@@ -435,7 +448,7 @@ export function AdminSidebar({
                 {selectedBrand ? (
                   <>
                     <DropdownMenuLabel>
-                      Brand: {selectedBrand.brand_name}
+                      Brand: {selectedBrand.brand_name} ({currentUser?.role ?? 'admin'})
                     </DropdownMenuLabel>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
@@ -443,13 +456,22 @@ export function AdminSidebar({
                     >
                       Brand Settings
                     </DropdownMenuItem>
-                    <DropdownMenuItem onClick={onExitBrand}>
-                      Return to All Brands
+                    {!isBrandRestricted && (
+                      <DropdownMenuItem onClick={onExitBrand}>
+                        Return to All Brands
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onClick={onLogout}>
+                      <LogOut className="size-4" aria-hidden="true" />
+                      <span>Sign out</span>
                     </DropdownMenuItem>
                   </>
                 ) : (
                   <>
-                    <DropdownMenuLabel>Signed in as Admin</DropdownMenuLabel>
+                    <DropdownMenuLabel className="capitalize">
+                      Signed in ({currentUser?.role ?? 'user'})
+                    </DropdownMenuLabel>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem onClick={() => onNavigate('brands')}>
                       Manage Brands
@@ -464,10 +486,17 @@ export function AdminSidebar({
                     <DropdownMenuItem onClick={() => onNavigate('settings')}>
                       Workspace Settings
                     </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={() => onNavigate('system-settings')}
-                    >
-                      System Settings
+                    {isGlobalAdmin && (
+                      <DropdownMenuItem
+                        onClick={() => onNavigate('system-settings')}
+                      >
+                        System Settings
+                      </DropdownMenuItem>
+                    )}
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onClick={onLogout}>
+                      <LogOut className="size-4" aria-hidden="true" />
+                      <span>Sign out</span>
                     </DropdownMenuItem>
                   </>
                 )}

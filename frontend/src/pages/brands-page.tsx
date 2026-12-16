@@ -46,6 +46,13 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -61,6 +68,7 @@ import {
   adminApi,
   type Brand,
   type BrandCreatePayload,
+  type SmtpServer,
 } from '@/lib/api'
 
 interface BrandsPageProps {
@@ -77,6 +85,7 @@ const INITIAL_FORM: BrandCreatePayload = {
   sending_limit_type: 'no_limit',
   sending_limit: null,
   reset_day_of_month: 1,
+  smtp_server_id: null,
   admin_email: '',
   admin_password: '',
 }
@@ -113,6 +122,7 @@ export function BrandsPage({ onSelectBrand, onDataChanged }: BrandsPageProps) {
 
   const [deleteTarget, setDeleteTarget] = useState<Brand | null>(null)
   const [deleting, setDeleting] = useState(false)
+  const [smtpServers, setSmtpServers] = useState<SmtpServer[]>([])
 
   const searchId = useId()
   const brandNameId = useId()
@@ -143,9 +153,17 @@ export function BrandsPage({ onSelectBrand, onDataChanged }: BrandsPageProps) {
     let ignore = false
     const timer = setTimeout(async () => {
       try {
-        const res = await adminApi.listBrands({ search })
+        const [res, smtpRes] = await Promise.all([
+          adminApi.listBrands({ search }),
+          adminApi.listSmtpServers().catch(() => ({
+            items: [] as SmtpServer[],
+            total: 0,
+            default_server_id: null,
+          })),
+        ])
         if (!ignore) {
           setBrands(res.items)
+          setSmtpServers(smtpRes.items)
           setError(null)
         }
       } catch (err) {
@@ -699,6 +717,38 @@ export function BrandsPage({ onSelectBrand, onDataChanged }: BrandsPageProps) {
                 setFormState((prev) => ({ ...prev, ...next }))
               }
             />
+
+            <div className="space-y-1.5">
+              <Label htmlFor="create-brand-smtp">Preferred SMTP Relay</Label>
+              <Select
+                value={
+                  formState.smtp_server_id
+                    ? String(formState.smtp_server_id)
+                    : 'default'
+                }
+                onValueChange={(value) => {
+                  if (!value) return
+                  setFormState((prev) => ({
+                    ...prev,
+                    smtp_server_id: value === 'default' ? null : Number(value),
+                  }))
+                }}
+              >
+                <SelectTrigger id="create-brand-smtp" className="w-full">
+                  <SelectValue placeholder="Use System Default Relay" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="default">
+                    Use System Default Relay
+                  </SelectItem>
+                  {smtpServers.map((srv) => (
+                    <SelectItem key={srv.id} value={String(srv.id)}>
+                      {srv.name} ({srv.host})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
 
             <Separator />
 

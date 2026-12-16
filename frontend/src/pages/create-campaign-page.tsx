@@ -21,6 +21,7 @@ import {
   Send,
   Smartphone,
   Sparkles,
+  Split,
   Trash2,
 } from 'lucide-react'
 
@@ -40,15 +41,24 @@ import {
 } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   adminApi,
+  type AbWinnerMetric,
   type Brand,
   type BrandCampaignCreatePayload,
   type BrandCustomFieldRef,
   type BrandList,
+  type BrandTemplate,
   type CampaignAttachment,
   type CampaignStatus,
 } from '@/lib/api'
@@ -185,6 +195,14 @@ export function CreateCampaignPage({
     DEFAULT_CAMPAIGN_BODY.replace('${Brand}', brand.brand_name)
   )
   const [plainText, setPlainText] = useState('')
+  const [templates, setTemplates] = useState<BrandTemplate[]>([])
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>('none')
+  const [isAbTest, setIsAbTest] = useState(false)
+  const [abVariantBSubject, setAbVariantBSubject] = useState('')
+  const [abVariantBBodyHtml, setAbVariantBBodyHtml] = useState('')
+  const [abSamplePercent, setAbSamplePercent] = useState(20)
+  const [abWinnerMetric, setAbWinnerMetric] =
+    useState<AbWinnerMetric>('open_rate')
 
   // Step 2 state
   const [lists, setLists] = useState<BrandList[]>([])
@@ -231,13 +249,18 @@ export function CreateCampaignPage({
     let ignore = false
     async function loadMeta() {
       try {
-        const [listsRes, cfRes] = await Promise.all([
+        const [listsRes, cfRes, tplRes] = await Promise.all([
           adminApi.listBrandLists(brand.id),
           adminApi.listBrandCustomFields(brand.id),
+          adminApi.listBrandTemplates(brand.id).catch(() => ({
+            items: [] as BrandTemplate[],
+            total: 0,
+          })),
         ])
         if (!ignore) {
           setLists(listsRes.items)
           setCustomFieldRefs(cfRes)
+          setTemplates(tplRes.items)
           if (listsRes.items.length > 0) {
             setSelectedListIds([listsRes.items[0].id])
           }
@@ -321,6 +344,11 @@ export function CreateCampaignPage({
       check_broken_links: checkBrokenLinks,
       body_html: bodyHtml,
       plain_text: plainText,
+      is_ab_test: isAbTest,
+      ab_variant_b_subject: isAbTest ? abVariantBSubject.trim() : '',
+      ab_variant_b_body_html: isAbTest ? abVariantBBodyHtml : '',
+      ab_sample_percent: isAbTest ? abSamplePercent : 20,
+      ab_winner_metric: abWinnerMetric,
       list_ids: selectedListIds,
       scheduled_at: status === 'scheduled' ? scheduledAt : '',
       status,
@@ -791,6 +819,151 @@ export function CreateCampaignPage({
                 </div>
 
                 <Separator />
+
+                {/* Saved Template Loader */}
+                {templates.length > 0 && (
+                  <div className="space-y-1.5 rounded-lg border bg-muted/30 p-3">
+                    <Label htmlFor="load-saved-template">
+                      Load from Saved Templates Library (optional)
+                    </Label>
+                    <Select
+                      value={selectedTemplateId}
+                      onValueChange={(value) => {
+                        if (!value) return
+                        setSelectedTemplateId(value)
+                        if (value !== 'none') {
+                          const found = templates.find(
+                            (t) => String(t.id) === value
+                          )
+                          if (found) {
+                            setSubject(found.subject)
+                            setBodyHtml(found.body_html)
+                          }
+                        }
+                      }}
+                    >
+                      <SelectTrigger
+                        id="load-saved-template"
+                        className="w-full"
+                      >
+                        <SelectValue placeholder="Choose a saved template..." />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">
+                          Start from current draft
+                        </SelectItem>
+                        {templates.map((tpl) => (
+                          <SelectItem key={tpl.id} value={String(tpl.id)}>
+                            {tpl.name} — {tpl.subject}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+
+                <Separator />
+
+                {/* A/B Split Testing */}
+                <div className="space-y-3 rounded-lg border p-3.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="flex items-center gap-1.5 text-sm font-medium">
+                        <Split className="size-4 text-muted-foreground" />
+                        A/B Split Testing
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        Test Variant A vs Variant B on a sample group before
+                        sending the winner to the remaining audience.
+                      </p>
+                    </div>
+                    <Switch
+                      id="ab-test-switch"
+                      checked={isAbTest}
+                      onCheckedChange={setIsAbTest}
+                    />
+                  </div>
+
+                  {isAbTest && (
+                    <div className="space-y-3 border-t pt-3">
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="space-y-1.5">
+                          <Label htmlFor="ab-var-b-subject">
+                            Variant B Subject
+                          </Label>
+                          <Input
+                            id="ab-var-b-subject"
+                            value={abVariantBSubject}
+                            onChange={(e) =>
+                              setAbVariantBSubject(e.target.value)
+                            }
+                            placeholder="Alternative subject line to test..."
+                          />
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div className="space-y-1.5">
+                            <Label htmlFor="ab-sample-pct">Sample %</Label>
+                            <Input
+                              id="ab-sample-pct"
+                              type="number"
+                              min={5}
+                              max={100}
+                              value={abSamplePercent}
+                              onChange={(e) =>
+                                setAbSamplePercent(
+                                  Math.min(
+                                    100,
+                                    Math.max(5, Number(e.target.value) || 20)
+                                  )
+                                )
+                              }
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <Label htmlFor="ab-metric">Winning Metric</Label>
+                            <Select
+                              value={abWinnerMetric}
+                              onValueChange={(value) => {
+                                if (
+                                  value === 'open_rate' ||
+                                  value === 'click_rate'
+                                ) {
+                                  setAbWinnerMetric(value)
+                                }
+                              }}
+                            >
+                              <SelectTrigger id="ab-metric" className="w-full">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="open_rate">
+                                  Open Rate
+                                </SelectItem>
+                                <SelectItem value="click_rate">
+                                  Click Rate
+                                </SelectItem>
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label htmlFor="ab-var-b-body">
+                          Variant B HTML Body (optional — leaves Variant A body
+                          when blank)
+                        </Label>
+                        <RichTokenEditor
+                          id="ab-var-b-body"
+                          value={abVariantBBodyHtml}
+                          onChange={setAbVariantBBodyHtml}
+                          tokens={allTokens}
+                          placeholder="Optional alternative Variant B email body..."
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
 
                 {/* CKEditor Body */}
                 <div className="space-y-2">

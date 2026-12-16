@@ -17,6 +17,8 @@ UserStatus = Literal["active", "invited", "suspended"]
 LogStatus = Literal["success", "warning", "failed"]
 SendingLimitType = Literal["no_limit", "daily", "monthly"]
 CampaignStatus = Literal["sent", "scheduled", "draft"]
+AbWinnerMetric = Literal["open_rate", "click_rate"]
+AbWinnerVariant = Literal["", "A", "B"]
 SubscriberStatus = Literal["active", "unsubscribed", "unconfirmed", "bounced", "spam"]
 OptInType = Literal["single", "double"]
 SegmentEventType = Literal["opened", "clicked", "subscribed", "unsubscribed", "bounced", "spam"]
@@ -150,6 +152,7 @@ class BrandBase(BaseModel):
     sending_limit_type: SendingLimitType = "no_limit"
     sending_limit: int | None = Field(default=None, ge=1, le=100_000_000)
     reset_day_of_month: int | None = Field(default=None, ge=1, le=31)
+    smtp_server_id: int | None = None
 
     @model_validator(mode="after")
     def validate_sending_limits(self) -> "BrandBase":
@@ -183,6 +186,7 @@ class BrandRead(BaseModel):
     sending_limit_type: SendingLimitType
     sending_limit: int | None
     reset_day_of_month: int | None
+    smtp_server_id: int | None = None
     admin_user_id: int
     admin_email: EmailStr
     created_at: datetime
@@ -219,6 +223,11 @@ class BrandCampaignCreate(BaseModel):
     check_broken_links: bool = False
     body_html: str = Field(default="", max_length=200000)
     plain_text: str = Field(default="", max_length=100000)
+    is_ab_test: bool = False
+    ab_variant_b_subject: str = Field(default="", max_length=200)
+    ab_variant_b_body_html: str = Field(default="", max_length=200000)
+    ab_sample_percent: int = Field(default=20, ge=5, le=100)
+    ab_winner_metric: AbWinnerMetric = "open_rate"
     list_ids: list[int] = Field(default_factory=list)
     scheduled_at: str = Field(default="", max_length=64)
     status: CampaignStatus = "draft"
@@ -254,6 +263,12 @@ class BrandCampaignRead(BaseModel):
     check_broken_links: bool = False
     body_html: str = ""
     plain_text: str = ""
+    is_ab_test: bool = False
+    ab_variant_b_subject: str = ""
+    ab_variant_b_body_html: str = ""
+    ab_sample_percent: int = 20
+    ab_winner_metric: AbWinnerMetric = "open_rate"
+    ab_winner_variant: AbWinnerVariant = ""
     list_ids: list[int] = Field(default_factory=list)
     scheduled_at: str = ""
     status: CampaignStatus
@@ -480,6 +495,22 @@ class SubscribeFormSubmitRequest(BaseModel):
     email: EmailStr
     mobile: str = Field(default="", max_length=40)
     custom_fields: dict[str, str] = Field(default_factory=dict)
+    website_hp: str = Field(default="", max_length=200)
+    captcha_answer: str = Field(default="", max_length=40)
+    captcha_expected: str = Field(default="", max_length=40)
+
+
+class PublicSubscribeFormRead(BaseModel):
+    brand_id: int
+    brand_name: str
+    brand_slug: str
+    brand_logo: str
+    list_id: int
+    list_name: str
+    opt_in_type: OptInType
+    subscribe_form_title: str
+    subscribe_form_description: str
+    custom_fields: list[ListCustomFieldRead] = Field(default_factory=list)
 
 
 class KpiMetric(BaseModel):
@@ -692,3 +723,153 @@ class SmtpTestConnectionResponse(BaseModel):
     port: int
     encryption: SmtpEncryption
     message: str
+
+
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class AuthUserRead(BaseModel):
+    kind: Literal["user", "api_key"]
+    user_id: int | None
+    email: str
+    name: str
+    role: UserRole
+    assigned_brand_id: int | None = None
+
+
+class LoginResponse(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    user: AuthUserRead
+
+
+class WorkerTickResponse(BaseModel):
+    scheduled_campaigns_started: int
+    automations_advanced: int
+    jobs_attempted: int
+    jobs_sent: int
+    jobs_requeued: int
+    jobs_failed: int
+
+
+class WebhookIngestResponse(BaseModel):
+    provider: str
+    processed: int
+    bounced: int
+    complained: int
+    unsubscribed: int
+    blocklisted: int
+
+
+class BrandTemplateCreate(BaseModel):
+    name: str = Field(..., min_length=2, max_length=200)
+    subject: str = Field(..., min_length=2, max_length=200)
+    body_html: str = Field(default="", max_length=200000)
+
+
+class BrandTemplateUpdate(BaseModel):
+    name: str = Field(..., min_length=2, max_length=200)
+    subject: str = Field(..., min_length=2, max_length=200)
+    body_html: str = Field(default="", max_length=200000)
+
+
+class BrandTemplateRead(BaseModel):
+    id: int
+    brand_id: int
+    name: str
+    subject: str
+    body_html: str
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class BrandTemplateCollectionResponse(BaseModel):
+    items: list[BrandTemplateRead]
+    total: int
+
+
+class TrackedLinkStat(BaseModel):
+    destination_url: str
+    total_clicks: int
+    unique_clicks: int
+
+
+class AbVariantStat(BaseModel):
+    variant: Literal["A", "B"]
+    subject: str
+    sent_count: int
+    unique_opens: int
+    unique_clicks: int
+    open_rate_pct: float
+    click_rate_pct: float
+
+
+class CampaignRecipientLog(BaseModel):
+    id: int
+    recipient_email: str
+    variant: str
+    status: str
+    opened_at: datetime | None
+    clicked_at: datetime | None
+    sent_at: datetime | None
+    last_error: str
+
+
+class CampaignReportRead(BaseModel):
+    campaign: BrandCampaignRead
+    total_jobs: int
+    sent_count: int
+    queued_count: int
+    failed_count: int
+    delivery_rate_pct: float
+    unique_opens: int
+    total_opens: int
+    open_rate_pct: float
+    unique_clicks: int
+    total_clicks: int
+    click_rate_pct: float
+    bounced_count: int
+    unsubscribed_count: int
+    spam_count: int
+    unopened_count: int
+    top_links: list[TrackedLinkStat] = Field(default_factory=list)
+    ab_variants: list[AbVariantStat] = Field(default_factory=list)
+    recent_logs: list[CampaignRecipientLog] = Field(default_factory=list)
+
+
+class ResendUnopenedResponse(BaseModel):
+    campaign_id: int
+    queued_count: int
+    message: str
+
+
+class CampaignAbPickWinnerRequest(BaseModel):
+    winner_variant: Literal["A", "B"]
+
+
+class CampaignAbPickWinnerResponse(BaseModel):
+    campaign_id: int
+    winner_variant: Literal["A", "B"]
+    queued_remaining: int
+    message: str
+
+
+class DnsRecordCheck(BaseModel):
+    record_type: Literal["SPF", "DKIM", "DMARC"]
+    hostname: str
+    expected_value: str
+    found_values: list[str] = Field(default_factory=list)
+    status: Literal["verified", "warning", "missing", "offline"]
+    detail: str
+
+
+class BrandDomainDnsResponse(BaseModel):
+    brand_id: int
+    domain: str
+    checked_at: datetime
+    resolver_available: bool
+    overall_status: Literal["verified", "partial", "unverified", "offline"]
+    records: list[DnsRecordCheck]

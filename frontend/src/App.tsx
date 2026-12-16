@@ -8,6 +8,9 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import {
   adminApi,
+  setStoredAccessToken,
+  setUnauthorizedHandler,
+  type AuthUser,
   type Brand,
   type BrandList,
   type DashboardOverview,
@@ -30,10 +33,13 @@ import { ActivityPage } from '@/pages/activity-page'
 import { AutomationBuilderPage } from '@/pages/automation-builder-page'
 import { BrandDashboardPage } from '@/pages/brand-dashboard-page'
 import { BrandsPage } from '@/pages/brands-page'
+import { CampaignReportPage } from '@/pages/campaign-report-page'
 import { CreateCampaignPage } from '@/pages/create-campaign-page'
 import { ListDetailPage } from '@/pages/list-detail-page'
 import { ListSettingsPage } from '@/pages/list-settings-page'
+import { LoginPage } from '@/pages/login-page'
 import { OverviewPage } from '@/pages/overview-page'
+import { PublicSubscribePage } from '@/pages/public-subscribe-page'
 import { SettingsPage } from '@/pages/settings-page'
 import { SmtpServersPage } from '@/pages/smtp-servers-page'
 import { SystemSettingsPage } from '@/pages/system-settings-page'
@@ -52,6 +58,7 @@ const pageTitles: Record<AdminSection, string> = {
 const brandPageTitles: Record<BrandSection, string> = {
   'brand-overview': 'Brand Overview',
   'brand-campaigns': 'Campaigns',
+  'brand-templates': 'Templates Library',
   'brand-lists': 'Lists',
   'brand-subscribers': 'Subscribers',
   'brand-automations': 'Automations',
@@ -64,6 +71,8 @@ export function App() {
   const [route, setRoute] = useState<AppRoute>(() =>
     parsePath(window.location.pathname)
   )
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null)
+  const [authChecking, setAuthChecking] = useState(true)
   const [selectedBrand, setSelectedBrand] = useState<Brand | null>(null)
   const [resolvingBrand, setResolvingBrand] = useState(false)
 
@@ -108,9 +117,68 @@ export function App() {
     return () => window.removeEventListener('popstate', handlePopState)
   }, [])
 
+  // Register 401 handler and resolve active session
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setCurrentUser(null)
+      setSelectedBrand(null)
+      navigate({ kind: 'login' }, true)
+    })
+
+    let ignore = false
+    async function checkAuth() {
+      try {
+        const me = await adminApi.getMe()
+        if (!ignore) {
+          setCurrentUser(me)
+          if (me.assigned_brand_id !== null && route.kind === 'global') {
+            navigate(
+              {
+                kind: 'brand',
+                brandId: me.assigned_brand_id,
+                section: 'brand-overview',
+              },
+              true
+            )
+          } else if (route.kind === 'login') {
+            navigate(
+              me.assigned_brand_id !== null
+                ? {
+                    kind: 'brand',
+                    brandId: me.assigned_brand_id,
+                    section: 'brand-overview',
+                  }
+                : { kind: 'global', section: 'overview' },
+              true
+            )
+          }
+        }
+      } catch {
+        if (!ignore) {
+          setStoredAccessToken(null)
+          setCurrentUser(null)
+        }
+      } finally {
+        if (!ignore) {
+          setAuthChecking(false)
+        }
+      }
+    }
+    void checkAuth()
+    return () => {
+      ignore = true
+      setUnauthorizedHandler(null)
+    }
+  }, [navigate])
+
   // Resolve brand details when navigating directly or via popstate to /brands/:id/*
   useEffect(() => {
-    if (route.kind === 'global') {
+    if (
+      !currentUser ||
+      route.kind === 'global' ||
+      route.kind === 'login' ||
+      route.kind === 'public-subscribe'
+    ) {
       setSelectedBrand(null)
       setResolvingBrand(false)
       return
@@ -149,6 +217,7 @@ export function App() {
   }, [route, selectedBrand?.id, navigate])
 
   const refreshBootstrapData = useCallback(async () => {
+    if (!currentUser) return
     setOverviewLoading(true)
     setSettingsLoading(true)
     setOverviewError(null)
@@ -172,19 +241,29 @@ export function App() {
       setOverviewLoading(false)
       setSettingsLoading(false)
     }
-  }, [])
+  }, [currentUser])
 
   useEffect(() => {
-    void refreshBootstrapData()
-  }, [refreshBootstrapData])
+    if (currentUser) {
+      void refreshBootstrapData()
+    }
+  }, [currentUser, refreshBootstrapData])
 
   useEffect(() => {
-    if (route.kind === 'brand-automation-edit') {
+    if (route.kind === 'public-subscribe') {
+      return
+    }
+    if (!currentUser || route.kind === 'login') {
+      document.title = 'Sign in | Inboxy'
+    } else if (route.kind === 'brand-automation-edit') {
       const brandLabel = selectedBrand?.brand_name ?? `Brand #${route.brandId}`
       document.title = `Automation Builder | ${brandLabel}`
     } else if (route.kind === 'brand-campaign-new') {
       const brandLabel = selectedBrand?.brand_name ?? `Brand #${route.brandId}`
       document.title = `Create Campaign | ${brandLabel}`
+    } else if (route.kind === 'brand-campaign-report') {
+      const brandLabel = selectedBrand?.brand_name ?? `Brand #${route.brandId}`
+      document.title = `Campaign Report | ${brandLabel}`
     } else if (route.kind === 'list-settings') {
       const brandLabel = selectedBrand?.brand_name ?? `Brand #${route.brandId}`
       document.title = `List Settings | ${brandLabel}`
@@ -198,7 +277,7 @@ export function App() {
       const workspaceLabel = settings?.workspace_name || 'Inboxy Admin'
       document.title = `${pageTitles[route.section]} | ${workspaceLabel}`
     }
-  }, [route, selectedBrand?.brand_name, settings?.workspace_name])
+  }, [currentUser, route, selectedBrand?.brand_name, settings?.workspace_name])
 
   useEffect(() => {
     applyThemePreference(themePreference)
@@ -233,7 +312,8 @@ export function App() {
       ? route.section
       : route.kind === 'brand-automation-edit'
         ? 'brand-automations'
-        : route.kind === 'brand-campaign-new'
+        : route.kind === 'brand-campaign-new' ||
+            route.kind === 'brand-campaign-report'
           ? 'brand-campaigns'
           : route.kind === 'list' || route.kind === 'list-settings'
             ? 'brand-lists'
@@ -257,6 +337,7 @@ export function App() {
     if (
       route.kind === 'brand' ||
       route.kind === 'brand-campaign-new' ||
+      route.kind === 'brand-campaign-report' ||
       route.kind === 'brand-automation-edit' ||
       route.kind === 'list' ||
       route.kind === 'list-settings'
@@ -298,7 +379,54 @@ export function App() {
     setCreateUserSignal((prev) => prev + 1)
   }
 
-  const brandInContext = route.kind === 'global' ? null : selectedBrand
+  function handleLogout() {
+    void adminApi.logout()
+    setCurrentUser(null)
+    setSelectedBrand(null)
+    navigate({ kind: 'login' }, true)
+  }
+
+  function handleLoginSuccess(user: AuthUser) {
+    setCurrentUser(user)
+    if (user.assigned_brand_id !== null) {
+      navigate(
+        {
+          kind: 'brand',
+          brandId: user.assigned_brand_id,
+          section: 'brand-overview',
+        },
+        true
+      )
+    } else {
+      navigate({ kind: 'global', section: 'overview' }, true)
+    }
+  }
+
+  const brandInContext =
+    route.kind === 'global' ||
+    route.kind === 'login' ||
+    route.kind === 'public-subscribe'
+      ? null
+      : selectedBrand
+
+  if (route.kind === 'public-subscribe') {
+    return <PublicSubscribePage listId={route.listId} />
+  }
+
+  if (authChecking) {
+    return (
+      <div className="flex min-h-screen items-center justify-center p-6">
+        <div className="w-full max-w-md space-y-3">
+          <Skeleton className="h-8 w-44" />
+          <Skeleton className="h-64 w-full rounded-xl" />
+        </div>
+      </div>
+    )
+  }
+
+  if (!currentUser || route.kind === 'login') {
+    return <LoginPage onLoginSuccess={handleLoginSuccess} />
+  }
 
   return (
     <TooltipProvider>
@@ -311,6 +439,8 @@ export function App() {
 
       <SidebarProvider>
         <AdminSidebar
+          currentUser={currentUser}
+          onLogout={handleLogout}
           activeSection={activeSection}
           onNavigate={handleNavigateGlobal}
           selectedBrand={brandInContext}
@@ -349,6 +479,21 @@ export function App() {
                     handleNavigateBrand('brand-automations')
                   }
                   onChanged={() => void refreshBootstrapData()}
+                />
+              )
+            ) : route.kind === 'brand-campaign-report' ? (
+              resolvingBrand || !selectedBrand ? (
+                <div className="space-y-4">
+                  <Skeleton className="h-8 w-56" />
+                  <Skeleton className="h-[420px] w-full rounded-xl" />
+                </div>
+              ) : (
+                <CampaignReportPage
+                  brand={selectedBrand}
+                  campaignId={route.campaignId}
+                  onBackToCampaigns={() =>
+                    handleNavigateBrand('brand-campaigns')
+                  }
                 />
               )
             ) : route.kind === 'brand-campaign-new' ? (
@@ -427,6 +572,13 @@ export function App() {
                     navigate({
                       kind: 'brand-campaign-new',
                       brandId: selectedBrand.id,
+                    })
+                  }
+                  onOpenCampaignReport={(campaignId) =>
+                    navigate({
+                      kind: 'brand-campaign-report',
+                      brandId: selectedBrand.id,
+                      campaignId,
                     })
                   }
                   onOpenAutomationBuilder={(automationId) =>

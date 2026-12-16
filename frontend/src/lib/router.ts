@@ -10,6 +10,7 @@ export type AdminSection =
 export type BrandSection =
   | 'brand-overview'
   | 'brand-campaigns'
+  | 'brand-templates'
   | 'brand-lists'
   | 'brand-subscribers'
   | 'brand-automations'
@@ -20,9 +21,12 @@ export type BrandSection =
 export type ListTab = 'subscribers' | 'custom-fields' | 'subscribe-form'
 
 export type AppRoute =
+  | { kind: 'login' }
+  | { kind: 'public-subscribe'; brandSlug: string; listId: number }
   | { kind: 'global'; section: AdminSection }
   | { kind: 'brand'; brandId: number; section: BrandSection }
   | { kind: 'brand-campaign-new'; brandId: number }
+  | { kind: 'brand-campaign-report'; brandId: number; campaignId: number }
   | { kind: 'brand-automation-edit'; brandId: number; automationId: number }
   | {
       kind: 'list'
@@ -51,6 +55,7 @@ const BRAND_SEGMENT_TO_SECTION: Record<string, BrandSection> = {
   '': 'brand-overview',
   overview: 'brand-overview',
   campaigns: 'brand-campaigns',
+  templates: 'brand-templates',
   lists: 'brand-lists',
   subscribers: 'brand-subscribers',
   automations: 'brand-automations',
@@ -62,6 +67,7 @@ const BRAND_SEGMENT_TO_SECTION: Record<string, BrandSection> = {
 const BRAND_SECTION_TO_SEGMENT: Record<BrandSection, string> = {
   'brand-overview': '',
   'brand-campaigns': '/campaigns',
+  'brand-templates': '/templates',
   'brand-lists': '/lists',
   'brand-subscribers': '/subscribers',
   'brand-automations': '/automations',
@@ -78,11 +84,20 @@ const LIST_SEGMENT_TO_TAB: Record<string, ListTab> = {
 }
 
 export function buildPath(route: AppRoute): string {
+  if (route.kind === 'login') {
+    return '/login'
+  }
+  if (route.kind === 'public-subscribe') {
+    return `/subscribe/${route.brandSlug}/${route.listId}`
+  }
   if (route.kind === 'global') {
     return `/${route.section}`
   }
   if (route.kind === 'brand-campaign-new') {
     return `/brands/${route.brandId}/campaigns/new`
+  }
+  if (route.kind === 'brand-campaign-report') {
+    return `/brands/${route.brandId}/campaigns/${route.campaignId}/report`
   }
   if (route.kind === 'brand-automation-edit') {
     return `/brands/${route.brandId}/automations/${route.automationId}`
@@ -102,11 +117,36 @@ export function parsePath(pathname: string): AppRoute {
   const trimmed = pathname.replace(/^\/+|\/+$/g, '')
   const segments = trimmed ? trimmed.split('/') : []
 
+  if (segments[0] === 'login') {
+    return { kind: 'login' }
+  }
+
+  if (segments[0] === 'subscribe' && segments.length >= 3) {
+    const listId = Number(segments[2])
+    if (Number.isInteger(listId) && listId > 0) {
+      return {
+        kind: 'public-subscribe',
+        brandSlug: segments[1] || 'brand',
+        listId,
+      }
+    }
+  }
+
   if (segments[0] === 'brands' && segments.length >= 2) {
     const brandId = Number(segments[1])
     if (Number.isInteger(brandId) && brandId > 0) {
       if (segments[2] === 'campaigns' && segments[3] === 'new') {
         return { kind: 'brand-campaign-new', brandId }
+      }
+      if (
+        segments[2] === 'campaigns' &&
+        segments.length >= 5 &&
+        segments[4] === 'report'
+      ) {
+        const campaignId = Number(segments[3])
+        if (Number.isInteger(campaignId) && campaignId > 0) {
+          return { kind: 'brand-campaign-report', brandId, campaignId }
+        }
       }
       if (segments[2] === 'automations' && segments.length >= 4) {
         const automationId = Number(segments[3])

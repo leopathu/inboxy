@@ -16,16 +16,24 @@ from app.api.v1.endpoints.brands import (
     serialize_subscriber,
     sync_matching_brand_segments,
 )
+from app.core.auth import AuthPrincipal, require_brand_editor, require_brand_viewer
 from app.db.database import get_db
 from app.models.admin import (
     ActivityLog,
     Brand,
     BrandList,
     BrandSubscriber,
+    EmailSendJob,
     ListAutoresponder,
     ListCustomField,
     ListSegment,
     utc_now,
+)
+from app.services.delivery import (
+    _personalize_text,
+    enroll_subscriber_in_automations,
+    ensure_subscriber_token,
+    select_active_smtp_server,
 )
 from app.schemas.admin import (
     BrandListRead,
@@ -169,6 +177,7 @@ def get_list_detail(
     list_id: int,
     sub_status: str | None = Query(default=None, alias="status"),
     search: str | None = Query(default=None),
+    _: AuthPrincipal = Depends(require_brand_viewer),
     db: Session = Depends(get_db),
 ) -> ListDetailResponse:
     """Return full list analytics, subscribers, custom fields, autoresponders, and segments."""
@@ -236,6 +245,7 @@ def update_list_settings(
     brand_id: int,
     list_id: int,
     payload: BrandListUpdate,
+    _: AuthPrincipal = Depends(require_brand_editor),
     db: Session = Depends(get_db),
 ) -> BrandListRead:
     """Update list settings and subscribe form preferences."""
@@ -294,18 +304,13 @@ def update_list_settings(
     return serialize_brand_list(brand_list, count)
 
 
-@router.post(
-    "/subscribers",
-    response_model=BrandSubscriberRead,
-    status_code=status.HTTP_201_CREATED,
-)
-def add_list_subscriber(
+def _create_list_subscriber_internal(
     brand_id: int,
     list_id: int,
     payload: BrandSubscriberCreate,
-    db: Session = Depends(get_db),
+    db: Session,
+    from_subscribe_form: bool = False,
 ) -> BrandSubscriberRead:
-    """Add a single subscriber (with default & custom fields) directly to this list."""
     brand, brand_list = _get_brand_and_list(brand_id, list_id, db)
     normalized_email = payload.email.lower()
     blocked = find_blocklist_match(brand.id, normalized_email, db)
@@ -340,6 +345,72 @@ def add_list_subscriber(
     db.add(sub)
     db.flush()
     sync_matching_brand_segments(brand.id, brand_list.id, db)
+
+    if sub.status == "active":
+        enroll_subscriber_in_automations(brand.id, brand_list.id, "list_subscribe", sub, db)
+
+    if from_subscribe_form:
+        smtp_srv = select_active_smtp_server(db, brand_id=brand.id)
+        unsub_token = ensure_subscriber_token(brand.id, brand_list.id, sub.id, "unsubscribe", db)
+        if sub.status == "unconfirmed":
+            confirm_token = ensure_subscriber_token(brand.id, brand_list.id, sub.id, "confirm", db)
+            send_uuid = f"doi-{sub.id}-{confirm_token[:8]}"
+            msg_html = _personalize_text(
+                brand_list.double_opt_in_message,
+                sub.name,
+                sub.email,
+                sub.custom_fields_json,
+                send_uuid,
+                unsub_token,
+                confirm_token,
+            )
+            db.add(
+                EmailSendJob(
+                    send_uuid=send_uuid,
+                    brand_id=brand.id,
+                    subscriber_id=sub.id,
+                    smtp_server_id=smtp_srv.id if smtp_srv else None,
+                    recipient_email=sub.email,
+                    subject=brand_list.double_opt_in_subject.replace("[Name]", sub.name),
+                    from_name=brand.from_name,
+                    from_email=brand.from_email,
+                    reply_to_email=brand.reply_to_email,
+                    body_html=msg_html,
+                    plain_text="",
+                    unsubscribe_token=unsub_token,
+                    status="queued",
+                    created_at=now,
+                )
+            )
+        elif sub.status == "active" and brand_list.send_thank_you_email:
+            send_uuid = f"ty-{sub.id}-{unsub_token[:8]}"
+            msg_html = _personalize_text(
+                brand_list.thank_you_message,
+                sub.name,
+                sub.email,
+                sub.custom_fields_json,
+                send_uuid,
+                unsub_token,
+            )
+            db.add(
+                EmailSendJob(
+                    send_uuid=send_uuid,
+                    brand_id=brand.id,
+                    subscriber_id=sub.id,
+                    smtp_server_id=smtp_srv.id if smtp_srv else None,
+                    recipient_email=sub.email,
+                    subject=brand_list.thank_you_subject.replace("[Name]", sub.name),
+                    from_name=brand.from_name,
+                    from_email=brand.from_email,
+                    reply_to_email=brand.reply_to_email,
+                    body_html=msg_html,
+                    plain_text="",
+                    unsubscribe_token=unsub_token,
+                    status="queued",
+                    created_at=now,
+                )
+            )
+
     db.add(
         ActivityLog(
             actor_name=brand.from_name,
@@ -356,11 +427,28 @@ def add_list_subscriber(
     return serialize_subscriber(sub)
 
 
+@router.post(
+    "/subscribers",
+    response_model=BrandSubscriberRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def add_list_subscriber(
+    brand_id: int,
+    list_id: int,
+    payload: BrandSubscriberCreate,
+    _: AuthPrincipal = Depends(require_brand_editor),
+    db: Session = Depends(get_db),
+) -> BrandSubscriberRead:
+    """Add a single subscriber (with default & custom fields) directly to this list."""
+    return _create_list_subscriber_internal(brand_id, list_id, payload, db)
+
+
 @router.post("/subscribers/bulk-import", response_model=BulkImportResponse)
 def bulk_import_subscribers(
     brand_id: int,
     list_id: int,
     payload: BulkImportRequest,
+    _: AuthPrincipal = Depends(require_brand_editor),
     db: Session = Depends(get_db),
 ) -> BulkImportResponse:
     """Bulk import subscribers from CSV text or structured rows."""
@@ -487,6 +575,7 @@ def bulk_delete_subscribers(
     brand_id: int,
     list_id: int,
     payload: BulkDeleteSubscribersRequest,
+    _: AuthPrincipal = Depends(require_brand_editor),
     db: Session = Depends(get_db),
 ) -> dict[str, int]:
     """Delete selected subscribers from the list."""
@@ -521,6 +610,7 @@ def mass_unsubscribe_subscribers(
     brand_id: int,
     list_id: int,
     payload: MassUnsubscribeRequest,
+    _: AuthPrincipal = Depends(require_brand_editor),
     db: Session = Depends(get_db),
 ) -> MassUnsubscribeResponse:
     """Unsubscribe selected IDs, a batch of email addresses, or all active list subscribers."""
@@ -570,6 +660,7 @@ def export_list_subscribers(
     list_id: int,
     sub_status: str | None = Query(default=None, alias="status"),
     search: str | None = Query(default=None),
+    _: AuthPrincipal = Depends(require_brand_viewer),
     db: Session = Depends(get_db),
 ) -> StreamingResponse:
     """Export subscribers in the list (supporting optional status and search filters) as CSV."""
@@ -631,10 +722,23 @@ def submit_subscribe_form(
     payload: SubscribeFormSubmitRequest,
     db: Session = Depends(get_db),
 ) -> BrandSubscriberRead:
-    """Handle a Subscribe Form submission, honoring Single vs Double Opt-In."""
+    """Handle a Subscribe Form submission with honeypot/CAPTCHA anti-spam checks and Single/Double Opt-In."""
+    if payload.website_hp.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Automated spam submission rejected.",
+        )
+    if payload.captcha_expected.strip() and (
+        payload.captcha_answer.strip() != payload.captcha_expected.strip()
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Verification check failed. Please solve the math prompt correctly.",
+        )
+
     _, brand_list = _get_brand_and_list(brand_id, list_id, db)
     initial_status = "unconfirmed" if brand_list.opt_in_type == "double" else "active"
-    return add_list_subscriber(
+    return _create_list_subscriber_internal(
         brand_id=brand_id,
         list_id=list_id,
         payload=BrandSubscriberCreate(
@@ -647,6 +751,7 @@ def submit_subscribe_form(
             custom_fields=payload.custom_fields,
         ),
         db=db,
+        from_subscribe_form=True,
     )
 
 
@@ -659,6 +764,7 @@ def create_custom_field(
     brand_id: int,
     list_id: int,
     payload: ListCustomFieldCreate,
+    _: AuthPrincipal = Depends(require_brand_editor),
     db: Session = Depends(get_db),
 ) -> ListCustomFieldRead:
     """Create a custom field definition for subscribers in this list."""
@@ -700,6 +806,7 @@ def delete_custom_field(
     brand_id: int,
     list_id: int,
     field_id: int,
+    _: AuthPrincipal = Depends(require_brand_editor),
     db: Session = Depends(get_db),
 ) -> None:
     """Remove a custom field definition from this list."""
@@ -724,6 +831,7 @@ def create_autoresponder(
     brand_id: int,
     list_id: int,
     payload: ListAutoresponderCreate,
+    _: AuthPrincipal = Depends(require_brand_editor),
     db: Session = Depends(get_db),
 ) -> ListAutoresponderRead:
     """Create an autoresponder rule for this list."""
@@ -750,6 +858,7 @@ def update_autoresponder(
     list_id: int,
     responder_id: int,
     payload: ListAutoresponderUpdate,
+    _: AuthPrincipal = Depends(require_brand_editor),
     db: Session = Depends(get_db),
 ) -> ListAutoresponderRead:
     """Enable or pause an autoresponder."""
@@ -772,6 +881,7 @@ def delete_autoresponder(
     brand_id: int,
     list_id: int,
     responder_id: int,
+    _: AuthPrincipal = Depends(require_brand_editor),
     db: Session = Depends(get_db),
 ) -> None:
     """Delete an autoresponder from this list."""
@@ -796,6 +906,7 @@ def create_segment(
     brand_id: int,
     list_id: int,
     payload: ListSegmentCreate,
+    _: AuthPrincipal = Depends(require_brand_editor),
     db: Session = Depends(get_db),
 ) -> ListSegmentRead:
     """Create a dynamic subscriber segment for this list."""
@@ -822,6 +933,7 @@ def delete_segment(
     brand_id: int,
     list_id: int,
     segment_id: int,
+    _: AuthPrincipal = Depends(require_brand_editor),
     db: Session = Depends(get_db),
 ) -> None:
     """Delete a segment from this list."""

@@ -9,6 +9,7 @@ from pydantic import EmailStr, TypeAdapter, ValidationError
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
+from app.core.auth import AuthPrincipal, require_brand_editor, require_brand_viewer
 from app.db.database import get_db
 from app.models.admin import ActivityLog, Brand, BrandBlocklistEntry, utc_now
 from app.schemas.admin import (
@@ -21,7 +22,11 @@ from app.schemas.admin import (
     BrandBlocklistEntryRead,
 )
 
-router = APIRouter(prefix="/brands/{brand_id}/blocklist", tags=["blocklist"])
+router = APIRouter(
+    prefix="/brands/{brand_id}/blocklist",
+    tags=["blocklist"],
+    dependencies=[Depends(require_brand_viewer)],
+)
 
 _EMAIL_ADAPTER = TypeAdapter(EmailStr)
 _DOMAIN_REGEX = re.compile(
@@ -195,6 +200,7 @@ def list_blocklist_entries(
 def create_blocklist_entry(
     brand_id: int,
     payload: BrandBlocklistCreate,
+    _: AuthPrincipal = Depends(require_brand_editor),
     db: Session = Depends(get_db),
 ) -> BrandBlocklistEntryRead:
     """Add a single email or domain block to a brand's blocklist."""
@@ -254,6 +260,7 @@ def create_blocklist_entry(
 def bulk_import_blocklist(
     brand_id: int,
     payload: BlocklistBulkImportRequest,
+    _: AuthPrincipal = Depends(require_brand_editor),
     db: Session = Depends(get_db),
 ) -> BlocklistBulkImportResponse:
     """Bulk import email blocks or domain blocks from CSV or pasted lines."""
@@ -330,6 +337,7 @@ def bulk_import_blocklist(
 def bulk_delete_blocklist(
     brand_id: int,
     payload: BlocklistBulkDeleteRequest,
+    _: AuthPrincipal = Depends(require_brand_editor),
     db: Session = Depends(get_db),
 ) -> dict[str, int]:
     """Delete multiple blocklist entries at once."""
@@ -365,6 +373,7 @@ def bulk_delete_blocklist(
 def delete_blocklist_entry(
     brand_id: int,
     entry_id: int,
+    _: AuthPrincipal = Depends(require_brand_editor),
     db: Session = Depends(get_db),
 ) -> None:
     """Remove a single blocklist entry."""

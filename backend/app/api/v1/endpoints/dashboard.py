@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.core.auth import AuthPrincipal, get_current_principal
 from app.db.database import get_db
 from app.models.admin import ActivityLog, User
 from app.schemas.admin import DashboardOverviewResponse, KpiMetric, TrafficPoint
@@ -12,7 +13,10 @@ router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
 
 @router.get("/overview", response_model=DashboardOverviewResponse)
-def get_dashboard_overview(db: Session = Depends(get_db)) -> DashboardOverviewResponse:
+def get_dashboard_overview(
+    _: AuthPrincipal = Depends(get_current_principal),
+    db: Session = Depends(get_db),
+) -> DashboardOverviewResponse:
     """Aggregate live metrics, traffic series, role breakdown, and recent activity."""
     total_users = db.query(func.count(User.id)).scalar() or 0
     active_users = db.query(func.count(User.id)).filter(User.status == "active").scalar() or 0
