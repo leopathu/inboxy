@@ -2,9 +2,11 @@
   <img src="frontend/public/inboxy-logo.png" alt="Inboxy Logo" height="84" />
 </p>
 
-# Inboxy Email Marketing & Automation Platform
+# Inboxy Email Marketing & Automation Platform (`v1.0.0`)
 
 Open-source, self-hosted multi-brand email marketing, list management, and visual automation platform built with **FastAPI** (Python, SQLAlchemy, Alembic) and **React + TypeScript + Vite + Tailwind CSS + shadcn/ui**.
+
+> **Release `v1.0.0`** — See [CHANGELOG.md](CHANGELOG.md) for the full release notes and [ROADMAP.md](ROADMAP.md) for implemented architecture details.
 
 ## Supported Databases
 

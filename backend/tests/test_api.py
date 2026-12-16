@@ -74,6 +74,7 @@ def test_health(client: TestClient) -> None:
     assert response.status_code == 200
     payload = response.json()
     assert payload["status"] == "ok"
+    assert payload["version"] == "1.0.0"
 
 
 def test_dashboard_overview(client: TestClient) -> None:

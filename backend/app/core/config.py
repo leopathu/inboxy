@@ -12,7 +12,7 @@ class Settings(BaseSettings):
     """Application settings loaded from environment variables, runtime config file, or defaults."""
 
     app_name: str = "Inboxy Admin API"
-    app_version: str = "0.1.0"
+    app_version: str = "1.0.0"
     api_v1_prefix: str = "/api/v1"
     database_url: str = "sqlite:///./inboxy_admin.db"
     secret_key: str = "inboxy-dev-secret-key-change-in-production"
