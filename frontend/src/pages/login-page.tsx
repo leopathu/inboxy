@@ -2,6 +2,7 @@ import { useId, useState, type FormEvent } from 'react'
 import { AlertCircle, Command, Eye, EyeOff, Lock, LogIn } from 'lucide-react'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -15,10 +16,16 @@ import { Label } from '@/components/ui/label'
 import { adminApi, type AuthUser } from '@/lib/api'
 
 interface LoginPageProps {
+  appName?: string
+  appLogo?: string
   onLoginSuccess: (user: AuthUser) => void
 }
 
-export function LoginPage({ onLoginSuccess }: LoginPageProps) {
+export function LoginPage({
+  appName = 'Inboxy',
+  appLogo = '',
+  onLoginSuccess,
+}: LoginPageProps) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
@@ -46,11 +53,24 @@ export function LoginPage({ onLoginSuccess }: LoginPageProps) {
     <div className="flex min-h-screen items-center justify-center bg-muted/30 p-4">
       <div className="w-full max-w-md space-y-6">
         <div className="flex flex-col items-center gap-2 text-center">
-          <div className="flex size-11 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
-            <Command className="size-5" aria-hidden="true" />
-          </div>
+          {!appLogo || appLogo === '/inboxy-logo.png' ? (
+            <div className="rounded-2xl border bg-white px-4 py-2.5 shadow-sm">
+              <img
+                src="/inboxy-logo.png"
+                alt={appName}
+                className="h-11 w-auto object-contain"
+              />
+            </div>
+          ) : (
+            <Avatar className="size-12 rounded-xl border bg-white shadow-sm">
+              <AvatarImage src={appLogo} alt={appName} />
+              <AvatarFallback className="rounded-xl bg-primary text-primary-foreground">
+                <Command className="size-5" aria-hidden="true" />
+              </AvatarFallback>
+            </Avatar>
+          )}
           <h1 className="text-2xl font-semibold tracking-tight">
-            Sign in to Inboxy
+            Sign in to {appName}
           </h1>
           <p className="text-sm text-muted-foreground">
             Open-source Email Automation &amp; Marketing Console

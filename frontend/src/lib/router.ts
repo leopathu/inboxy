@@ -21,6 +21,7 @@ export type BrandSection =
 export type ListTab = 'subscribers' | 'custom-fields' | 'subscribe-form'
 
 export type AppRoute =
+  | { kind: 'install' }
   | { kind: 'login' }
   | { kind: 'public-subscribe'; brandSlug: string; listId: number }
   | { kind: 'global'; section: AdminSection }
@@ -84,6 +85,9 @@ const LIST_SEGMENT_TO_TAB: Record<string, ListTab> = {
 }
 
 export function buildPath(route: AppRoute): string {
+  if (route.kind === 'install') {
+    return '/install'
+  }
   if (route.kind === 'login') {
     return '/login'
   }
@@ -116,6 +120,10 @@ export function buildPath(route: AppRoute): string {
 export function parsePath(pathname: string): AppRoute {
   const trimmed = pathname.replace(/^\/+|\/+$/g, '')
   const segments = trimmed ? trimmed.split('/') : []
+
+  if (segments[0] === 'install') {
+    return { kind: 'install' }
+  }
 
   if (segments[0] === 'login') {
     return { kind: 'login' }

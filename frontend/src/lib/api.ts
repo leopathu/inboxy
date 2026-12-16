@@ -179,19 +179,95 @@ export interface ActivityLog {
 export interface WorkspaceSettings {
   id: number
   workspace_name: string
+  app_logo: string
   support_email: string
   maintenance_mode: boolean
   require_mfa: boolean
   audit_retention_days: number
+  is_installed?: boolean
   updated_at: string
 }
 
 export interface WorkspaceSettingsUpdate {
   workspace_name: string
+  app_logo: string
   support_email: string
   maintenance_mode: boolean
   require_mfa: boolean
   audit_retention_days: number
+}
+
+export type DatabaseEngineType = 'postgresql' | 'mysql' | 'sqlite' | 'custom'
+
+export interface DatabaseConfigPayload {
+  db_type: DatabaseEngineType
+  use_configured_env_db?: boolean
+  sqlite_path: string
+  pg_host: string
+  pg_port: number
+  pg_database: string
+  pg_username: string
+  pg_password: string
+  pg_sslmode: string
+  mysql_host?: string
+  mysql_port?: number
+  mysql_database?: string
+  mysql_username?: string
+  mysql_password?: string
+  custom_url: string
+}
+
+export interface InstallStatusResponse {
+  installed: boolean
+  app_name: string
+  app_logo: string
+  current_database_dialect: string
+  sqlite_default_path: string
+  env_database_configured?: boolean
+  masked_database_url?: string
+  default_db_config?: {
+    db_type?: DatabaseEngineType
+    sqlite_path?: string
+    pg_host?: string
+    pg_port?: number
+    pg_database?: string
+    pg_username?: string
+    mysql_host?: string
+    mysql_port?: number
+    mysql_database?: string
+    mysql_username?: string
+  }
+}
+
+export interface InstallTestDatabaseResponse {
+  ok: boolean
+  dialect: string
+  masked_url: string
+  message: string
+}
+
+export interface InstallCompletePayload {
+  app_name: string
+  app_logo: string
+  company: string
+  support_email: string
+  timezone: string
+  require_mfa: boolean
+  seed_demo_data: boolean
+  admin_name: string
+  admin_email: string
+  admin_password: string
+  database: DatabaseConfigPayload
+}
+
+export interface InstallCompleteResponse {
+  installed: boolean
+  app_name: string
+  app_logo: string
+  masked_database_url: string
+  access_token: string
+  token_type: 'bearer'
+  user: AuthUser
 }
 
 export interface SystemSettings {
@@ -793,6 +869,20 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const adminApi = {
   getHealth: () => request<{ status: string; service: string; version: string }>('/health'),
+  getInstallStatus: () => request<InstallStatusResponse>('/install/status'),
+  testInstallDatabase: (payload: DatabaseConfigPayload) =>
+    request<InstallTestDatabaseResponse>('/install/test-database', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  completeInstall: async (payload: InstallCompletePayload) => {
+    const res = await request<InstallCompleteResponse>('/install/complete', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+    setStoredAccessToken(res.access_token)
+    return res
+  },
   login: async (email: string, password: string) => {
     const res = await request<LoginResponse>('/auth/login', {
       method: 'POST',

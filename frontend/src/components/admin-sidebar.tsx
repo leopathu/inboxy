@@ -57,6 +57,7 @@ interface AdminSidebarProps {
   onNavigateBrand: (section: BrandSection) => void
   onExitBrand: () => void
   workspaceName: string
+  appLogo?: string
   apiOnline: boolean | null
 }
 
@@ -124,6 +125,7 @@ export function AdminSidebar({
   onNavigateBrand,
   onExitBrand,
   workspaceName,
+  appLogo = '',
   apiOnline,
 }: AdminSidebarProps) {
   const isBrandRestricted =
@@ -193,15 +195,49 @@ export function AdminSidebar({
                   />
                 }
               >
-                <div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
-                  <Command className="size-4" aria-hidden="true" />
-                </div>
-                <div className="grid flex-1 text-left text-sm leading-tight">
-                  <span className="truncate font-semibold">{workspaceName}</span>
-                  <span className="truncate text-xs text-muted-foreground">
-                    Admin Console
-                  </span>
-                </div>
+                {!appLogo || appLogo === '/inboxy-logo.png' ? (
+                  <>
+                    <div className="flex aspect-square size-8 shrink-0 items-center justify-center rounded-lg border bg-white p-0.5 group-data-[collapsible=icon]:flex hidden">
+                      <img
+                        src="/inboxy-icon.png"
+                        alt={workspaceName}
+                        className="size-full object-contain"
+                      />
+                    </div>
+                    <div className="flex w-full items-center gap-2 group-data-[collapsible=icon]:hidden">
+                      <div className="flex h-8 items-center rounded-md bg-white px-2 py-1 shadow-xs">
+                        <img
+                          src="/inboxy-logo.png"
+                          alt={workspaceName}
+                          className="h-6 w-auto max-w-[116px] object-contain"
+                        />
+                      </div>
+                      <span className="truncate text-xs font-medium text-muted-foreground">
+                        {workspaceName !== 'Inboxy' &&
+                        workspaceName !== 'Inboxy Cloud'
+                          ? workspaceName
+                          : 'Console'}
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <Avatar className="size-8 rounded-lg border bg-white">
+                      <AvatarImage src={appLogo} alt={`${workspaceName} logo`} />
+                      <AvatarFallback className="rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
+                        <Command className="size-4" aria-hidden="true" />
+                      </AvatarFallback>
+                    </Avatar>
+                    <div className="grid flex-1 text-left text-sm leading-tight">
+                      <span className="truncate font-semibold">
+                        {workspaceName}
+                      </span>
+                      <span className="truncate text-xs text-muted-foreground">
+                        Admin Console
+                      </span>
+                    </div>
+                  </>
+                )}
               </SidebarMenuButton>
             )}
           </SidebarMenuItem>

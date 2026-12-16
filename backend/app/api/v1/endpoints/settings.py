@@ -28,6 +28,29 @@ def get_workspace_settings(
     return _get_or_create_settings(db)
 
 
+def _validate_app_logo(raw_logo: str) -> str:
+    logo = raw_logo.strip()
+    if not logo:
+        return ""
+    allowed = (
+        "/",
+        "https://",
+        "http://",
+        "data:image/png;base64,",
+        "data:image/jpeg;base64,",
+        "data:image/jpg;base64,",
+        "data:image/webp;base64,",
+        "data:image/gif;base64,",
+        "data:image/svg+xml",
+    )
+    if not logo.lower().startswith(allowed):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Application logo must be an HTTP(S) image URL or an uploaded PNG/JPEG/WEBP/GIF/SVG image.",
+        )
+    return logo
+
+
 @router.put("", response_model=WorkspaceSettingRead)
 def update_workspace_settings(
     payload: WorkspaceSettingUpdate,
@@ -42,10 +65,12 @@ def update_workspace_settings(
         )
     setting = _get_or_create_settings(db)
     setting.workspace_name = payload.workspace_name.strip()
+    setting.app_logo = _validate_app_logo(payload.app_logo)
     setting.support_email = payload.support_email.lower()
     setting.maintenance_mode = payload.maintenance_mode
     setting.require_mfa = payload.require_mfa
     setting.audit_retention_days = payload.audit_retention_days
+    setting.is_installed = True
     setting.updated_at = utc_now()
 
     db.add(

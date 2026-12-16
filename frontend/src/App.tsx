@@ -14,6 +14,7 @@ import {
   type Brand,
   type BrandList,
   type DashboardOverview,
+  type InstallStatusResponse,
   type WorkspaceSettings,
 } from '@/lib/api'
 import {
@@ -35,6 +36,7 @@ import { BrandDashboardPage } from '@/pages/brand-dashboard-page'
 import { BrandsPage } from '@/pages/brands-page'
 import { CampaignReportPage } from '@/pages/campaign-report-page'
 import { CreateCampaignPage } from '@/pages/create-campaign-page'
+import { InstallWizardPage } from '@/pages/install-wizard-page'
 import { ListDetailPage } from '@/pages/list-detail-page'
 import { ListSettingsPage } from '@/pages/list-settings-page'
 import { LoginPage } from '@/pages/login-page'
@@ -71,6 +73,8 @@ export function App() {
   const [route, setRoute] = useState<AppRoute>(() =>
     parsePath(window.location.pathname)
   )
+  const [installStatus, setInstallStatus] =
+    useState<InstallStatusResponse | null>(null)
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null)
   const [authChecking, setAuthChecking] = useState(true)
   const [selectedBrand, setSelectedBrand] = useState<Brand | null>(null)
@@ -128,6 +132,16 @@ export function App() {
     let ignore = false
     async function checkAuth() {
       try {
+        const statusRes = await adminApi.getInstallStatus().catch(() => null)
+        if (!ignore && statusRes) {
+          setInstallStatus(statusRes)
+          if (!statusRes.installed && route.kind !== 'public-subscribe') {
+            navigate({ kind: 'install' }, true)
+            setAuthChecking(false)
+            return
+          }
+        }
+
         const me = await adminApi.getMe()
         if (!ignore) {
           setCurrentUser(me)
@@ -140,7 +154,7 @@ export function App() {
               },
               true
             )
-          } else if (route.kind === 'login') {
+          } else if (route.kind === 'login' || route.kind === 'install') {
             navigate(
               me.assigned_brand_id !== null
                 ? {
@@ -157,6 +171,9 @@ export function App() {
         if (!ignore) {
           setStoredAccessToken(null)
           setCurrentUser(null)
+          if (route.kind === 'install') {
+            navigate({ kind: 'login' }, true)
+          }
         }
       } finally {
         if (!ignore) {
@@ -177,6 +194,7 @@ export function App() {
       !currentUser ||
       route.kind === 'global' ||
       route.kind === 'login' ||
+      route.kind === 'install' ||
       route.kind === 'public-subscribe'
     ) {
       setSelectedBrand(null)
@@ -253,8 +271,11 @@ export function App() {
     if (route.kind === 'public-subscribe') {
       return
     }
-    if (!currentUser || route.kind === 'login') {
-      document.title = 'Sign in | Inboxy'
+    const appTitle = settings?.workspace_name || installStatus?.app_name || 'Inboxy'
+    if (route.kind === 'install' || (installStatus && !installStatus.installed)) {
+      document.title = `Setup Wizard | ${appTitle}`
+    } else if (!currentUser || route.kind === 'login') {
+      document.title = `Sign in | ${appTitle}`
     } else if (route.kind === 'brand-automation-edit') {
       const brandLabel = selectedBrand?.brand_name ?? `Brand #${route.brandId}`
       document.title = `Automation Builder | ${brandLabel}`
@@ -274,10 +295,15 @@ export function App() {
       const brandLabel = selectedBrand?.brand_name ?? `Brand #${route.brandId}`
       document.title = `${brandPageTitles[route.section]} | ${brandLabel}`
     } else {
-      const workspaceLabel = settings?.workspace_name || 'Inboxy Admin'
-      document.title = `${pageTitles[route.section]} | ${workspaceLabel}`
+      document.title = `${pageTitles[route.section]} | ${appTitle}`
     }
-  }, [currentUser, route, selectedBrand?.brand_name, settings?.workspace_name])
+  }, [
+    currentUser,
+    installStatus,
+    route,
+    selectedBrand?.brand_name,
+    settings?.workspace_name,
+  ])
 
   useEffect(() => {
     applyThemePreference(themePreference)
@@ -405,9 +431,15 @@ export function App() {
   const brandInContext =
     route.kind === 'global' ||
     route.kind === 'login' ||
+    route.kind === 'install' ||
     route.kind === 'public-subscribe'
       ? null
       : selectedBrand
+
+  const activeAppName =
+    settings?.workspace_name || installStatus?.app_name || 'Inboxy'
+  const activeAppLogo =
+    settings?.app_logo || installStatus?.app_logo || '/inboxy-logo.png'
 
   if (route.kind === 'public-subscribe') {
     return <PublicSubscribePage listId={route.listId} />
@@ -424,8 +456,35 @@ export function App() {
     )
   }
 
+  if (installStatus && !installStatus.installed) {
+    return (
+      <InstallWizardPage
+        installStatus={installStatus}
+        onInstalled={(res) => {
+          setInstallStatus((prev) => ({
+            ...(prev ?? {
+              current_database_dialect: 'postgresql',
+              sqlite_default_path: './inboxy_admin.db',
+            }),
+            installed: true,
+            app_name: res.appName,
+            app_logo: res.appLogo,
+          }))
+          setCurrentUser(res.user)
+          navigate({ kind: 'global', section: 'overview' }, true)
+        }}
+      />
+    )
+  }
+
   if (!currentUser || route.kind === 'login') {
-    return <LoginPage onLoginSuccess={handleLoginSuccess} />
+    return (
+      <LoginPage
+        appName={activeAppName}
+        appLogo={activeAppLogo}
+        onLoginSuccess={handleLoginSuccess}
+      />
+    )
   }
 
   return (
@@ -447,7 +506,8 @@ export function App() {
           activeBrandSection={activeBrandSection}
           onNavigateBrand={handleNavigateBrand}
           onExitBrand={handleExitBrand}
-          workspaceName={settings?.workspace_name ?? 'Inboxy Cloud'}
+          workspaceName={activeAppName}
+          appLogo={activeAppLogo}
           apiOnline={apiOnline}
         />
 

@@ -1500,7 +1500,11 @@ def test_section3_templates_ab_testing_reports_smtp_dns_and_public_subscribe(
     # Verify idempotent versioned migrations helper against test engine
     with SessionLocal() as db:
         test_engine = db.get_bind()
-    assert run_migrations(test_engine) == ["0001_initial_schema", "0002_section3_enhancements"]
+    assert run_migrations(test_engine) == [
+        "0001_initial_schema",
+        "0002_section3_enhancements",
+        "0003_installer_app_branding",
+    ]
     assert run_migrations(test_engine) == []
 
     # 1. Create a dedicated brand SMTP server and assign it to the brand
@@ -1707,5 +1711,201 @@ def test_section3_templates_ab_testing_reports_smtp_dns_and_public_subscribe(
     assert resend_resp.status_code == 200
     assert resend_resp.json()["queued_count"] == 1
 
-    assert LATEST_REVISION == "0002_section3_enhancements"
+    assert LATEST_REVISION == "0003_installer_app_branding"
+
+
+def test_first_run_web_installer_branding_admin_and_database_config(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from app.db.database import extract_safe_db_defaults
+    from app.models.admin import SystemSetting, User, WorkspaceSetting
+
+    parsed_pg = extract_safe_db_defaults(
+        "postgresql+psycopg://inboxy:secret@postgres:5432/inboxy"
+    )
+    assert parsed_pg["db_type"] == "postgresql"
+    assert parsed_pg["pg_host"] == "postgres"
+    assert parsed_pg["pg_port"] == 5432
+    assert parsed_pg["pg_database"] == "inboxy"
+    assert parsed_pg["pg_username"] == "inboxy"
+    assert "secret" not in str(parsed_pg)
+
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'env_auto.db'}")
+    orig_cfg_path = settings.runtime_config_path
+    orig_app_name = settings.app_name
+    orig_db_url = settings.database_url
+    orig_secret = settings.secret_key
+    orig_worker_flag = settings.smtp_delivery_enabled
+
+    settings.runtime_config_path = str(tmp_path / "inboxy.config.json")
+    settings.smtp_delivery_enabled = False
+
+    db_file = tmp_path / "fresh_uninstalled.db"
+    engine = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+    TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    Base.metadata.create_all(bind=engine)
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app = create_app()
+    app.dependency_overrides[get_db] = override_get_db
+
+    try:
+        with TestClient(app) as tc:
+            # 1. Fresh DB is initially uninstalled
+            status_res = tc.get("/api/v1/install/status")
+            assert status_res.status_code == 200
+            status_body = status_res.json()
+            assert status_body["installed"] is False
+            assert status_body["env_database_configured"] is True
+
+            env_probe = tc.post(
+                "/api/v1/install/test-database",
+                json={"db_type": "postgresql", "use_configured_env_db": True},
+            )
+            assert env_probe.status_code == 200
+            assert env_probe.json()["ok"] is True
+
+            # 2. Default database option is PostgreSQL; MySQL & SQLite are also supported cleanly
+            from app.db.database import compose_database_url, mask_database_url
+            from app.schemas.admin import DatabaseConfigPayload
+
+            assert DatabaseConfigPayload().db_type == "postgresql"
+            assert (
+                mask_database_url(
+                    compose_database_url(
+                        "postgresql",
+                        pg_host="pg.example",
+                        pg_port=5432,
+                        pg_database="inboxy",
+                        pg_username="inboxy",
+                        pg_password="secret",
+                    )
+                )
+                == "postgresql+psycopg://inboxy:********@pg.example:5432/inboxy"
+            )
+            mysql_probe = tc.post(
+                "/api/v1/install/test-database",
+                json={
+                    "db_type": "mysql",
+                    "mysql_host": "db.acme.example",
+                    "mysql_port": 3306,
+                    "mysql_database": "inboxy",
+                    "mysql_username": "adminuser",
+                    "mysql_password": "secret",
+                },
+            )
+            assert mysql_probe.status_code == 200
+            assert (
+                mysql_probe.json()["masked_url"]
+                == "mysql+pymysql://adminuser:********@db.acme.example:3306/inboxy?charset=utf8mb4"
+            )
+
+            # Test SQLite database target path connectivity before finishing setup
+            target_db_path = tmp_path / "custom_installed.db"
+            test_db_res = tc.post(
+                "/api/v1/install/test-database",
+                json={
+                    "db_type": "sqlite",
+                    "sqlite_path": str(target_db_path),
+                },
+            )
+            assert test_db_res.status_code == 200
+            assert test_db_res.json()["ok"] is True
+            assert test_db_res.json()["dialect"] == "sqlite"
+
+            # 3. Complete installation with app branding, super admin, and DB config
+            install_res = tc.post(
+                "/api/v1/install/complete",
+                json={
+                    "app_name": "Acme Mail Studio",
+                    "app_logo": "https://cdn.acme.example/logo.png",
+                    "company": "Acme Corp",
+                    "support_email": "ops@acme.example",
+                    "timezone": "Europe/Berlin",
+                    "require_mfa": False,
+                    "seed_demo_data": False,
+                    "admin_name": "Samira Vance",
+                    "admin_email": "samira@acme.example",
+                    "admin_password": "InstallPass#2026",
+                    "database": {
+                        "db_type": "sqlite",
+                        "sqlite_path": str(target_db_path),
+                    },
+                },
+            )
+            assert install_res.status_code == 201
+            installed_body = install_res.json()
+            assert installed_body["installed"] is True
+            assert installed_body["app_name"] == "Acme Mail Studio"
+            assert installed_body["app_logo"] == "https://cdn.acme.example/logo.png"
+            assert installed_body["access_token"]
+            assert installed_body["user"]["email"] == "samira@acme.example"
+            assert installed_body["user"]["role"] == "admin"
+
+            # Verify runtime JSON config was persisted without hardcoding secrets
+            cfg_file = Path(settings.runtime_config_path)
+            assert cfg_file.is_file()
+            cfg_data = json.loads(cfg_file.read_text(encoding="utf-8"))
+            assert cfg_data["app_name"] == "Acme Mail Studio"
+            assert str(target_db_path) in cfg_data["database_url"]
+
+            # Verify target database holds workspace settings, system settings, and super admin user
+            target_engine = create_engine(
+                f"sqlite:///{target_db_path}", connect_args={"check_same_thread": False}
+            )
+            TargetSession = sessionmaker(autocommit=False, autoflush=False, bind=target_engine)
+            try:
+                with TargetSession() as tdb:
+                    ws = tdb.query(WorkspaceSetting).filter(WorkspaceSetting.id == 1).first()
+                    assert ws is not None and ws.is_installed is True
+                    assert ws.workspace_name == "Acme Mail Studio"
+                    assert ws.app_logo == "https://cdn.acme.example/logo.png"
+
+                    sys_cfg = tdb.query(SystemSetting).filter(SystemSetting.id == 1).first()
+                    assert sys_cfg is not None
+                    assert sys_cfg.company == "Acme Corp"
+                    assert sys_cfg.timezone == "Europe/Berlin"
+                    assert sys_cfg.api_key
+
+                    su = tdb.query(User).filter(User.email == "samira@acme.example").first()
+                    assert su is not None and su.role == "admin"
+            finally:
+                target_engine.dispose()
+
+            # 4. Subsequent install attempts are locked
+            assert tc.get("/api/v1/install/status").json()["installed"] is True
+            assert (
+                tc.post(
+                    "/api/v1/install/test-database",
+                    json={"db_type": "sqlite", "sqlite_path": str(target_db_path)},
+                ).status_code
+                == 403
+            )
+            assert (
+                tc.post(
+                    "/api/v1/install/complete",
+                    json={
+                        "app_name": "Reinstall Attempt",
+                        "app_logo": "",
+                        "support_email": "ops@acme.example",
+                        "admin_name": "Evil",
+                        "admin_email": "evil@acme.example",
+                        "admin_password": "Password123!",
+                    },
+                ).status_code
+                == 409
+            )
+    finally:
+        settings.runtime_config_path = orig_cfg_path
+        settings.app_name = orig_app_name
+        settings.database_url = orig_db_url
+        settings.secret_key = orig_secret
+        settings.smtp_delivery_enabled = orig_worker_flag
+        engine.dispose()
 

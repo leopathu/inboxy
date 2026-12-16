@@ -59,12 +59,12 @@ This document tracks what is currently implemented in **Inboxy** and the remaini
 ## 3. High-Value Product & Open-Source Enhancements
 
 ### 3.1 Email & Campaign Features
-- [ ] **Saved Templates Library** (under Brand): `BrandTemplate` records are already persisted when *"Save this email as a template"* is enabled; add a UI page to browse, edit, duplicate, delete, and load saved templates directly in Step 1 of Create Campaign.
-- [ ] **Campaign Reports & Analytics Page**: Detailed view per sent campaign showing delivery rate, unique opens vs total opens, top clicked links, bounce/unsubscribe reasons, and **"Resend to Unopened"**.
-- [ ] **A/B Split Testing**: Test subject lines or email content on a configurable subset before sending the winning variant to the remaining subscribers.
-- [ ] **Brand-to-SMTP Mapping & Domain Verification (SPF/DKIM/DMARC)**: Allow assigning a specific `SmtpServer` per brand and checking DNS records before sending.
+- [x] **Saved Templates Library** (under Brand): `BrandTemplate` records are already persisted when *"Save this email as a template"* is enabled; add a UI page to browse, edit, duplicate, delete, and load saved templates directly in Step 1 of Create Campaign.
+- [x] **Campaign Reports & Analytics Page**: Detailed view per sent campaign showing delivery rate, unique opens vs total opens, top clicked links, bounce/unsubscribe reasons, and **"Resend to Unopened"**.
+- [x] **A/B Split Testing**: Test subject lines or email content on a configurable subset before sending the winning variant to the remaining subscribers.
+- [x] **Brand-to-SMTP Mapping & Domain Verification (SPF/DKIM/DMARC)**: Allow assigning a specific `SmtpServer` per brand and checking DNS records before sending.
 
 ### 3.2 Growth, API & Open-Source Packaging
-- [ ] **Public Hosted Subscribe Forms & Embed Snippets**: Hosted `/subscribe/:brandSlug/:listId` endpoint and copyable HTML/JS embed snippet per list with honeypot / CAPTCHA spam protection.
-- [ ] **Database Migrations & Production Compose**: Replace startup SQLite `ALTER TABLE` helpers in `backend/app/main.py` with **Alembic** migrations and test PostgreSQL service profiles in `compose.yaml`.
-- [ ] **Open-Source Community Files**: Add `LICENSE` (e.g., MIT / Apache-2.0 / AGPL-3.0), `CONTRIBUTING.md`, `.github/workflows` CI (pytest + `tsc -b` + `oxlint` + Docker build), and public API documentation for `/subscribe` and transactional send endpoints.
+- [x] **Public Hosted Subscribe Forms & Embed Snippets**: Hosted `/subscribe/:brandSlug/:listId` endpoint and copyable HTML/JS embed snippet per list with honeypot / CAPTCHA spam protection.
+- [x] **Database Migrations & Production Compose**: Replace startup SQLite `ALTER TABLE` helpers in `backend/app/main.py` with **Alembic** migrations and test PostgreSQL service profiles in `compose.yaml`.
+- [x] **Open-Source Community Files**: Add `LICENSE` (e.g., MIT / Apache-2.0 / AGPL-3.0), `CONTRIBUTING.md`, `.github/workflows` CI (pytest + `tsc -b` + `oxlint` + Docker build), and public API documentation for `/subscribe` and transactional send endpoints.

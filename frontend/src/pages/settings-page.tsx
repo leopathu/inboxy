@@ -1,5 +1,19 @@
-import { useEffect, useId, useState, type FormEvent } from 'react'
-import { AlertCircle, CheckCircle2, Monitor, Moon, Sun } from 'lucide-react'
+import {
+  useEffect,
+  useId,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from 'react'
+import {
+  AlertCircle,
+  CheckCircle2,
+  ImagePlus,
+  Monitor,
+  Moon,
+  Sun,
+  X,
+} from 'lucide-react'
 
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -43,6 +57,7 @@ export function SettingsPage({
 }: SettingsPageProps) {
   const [formState, setFormState] = useState<WorkspaceSettingsUpdate>({
     workspace_name: 'Inboxy Cloud',
+    app_logo: '',
     support_email: 'ops@inboxy.dev',
     maintenance_mode: false,
     require_mfa: true,
@@ -53,6 +68,8 @@ export function SettingsPage({
   const [saveError, setSaveError] = useState<string | null>(null)
 
   const workspaceNameId = useId()
+  const appLogoUrlId = useId()
+  const appLogoFileId = useId()
   const supportEmailId = useId()
   const retentionId = useId()
   const retentionHintId = useId()
@@ -63,6 +80,7 @@ export function SettingsPage({
     if (settings) {
       setFormState({
         workspace_name: settings.workspace_name,
+        app_logo: settings.app_logo ?? '',
         support_email: settings.support_email,
         maintenance_mode: settings.maintenance_mode,
         require_mfa: settings.require_mfa,
@@ -70,6 +88,23 @@ export function SettingsPage({
       })
     }
   }, [settings])
+
+  function handleAppLogoUpload(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    if (!file) return
+    if (!file.type.startsWith('image/') || file.size > 450 * 1024) {
+      setSaveError('Application logo must be an image under 450 KB.')
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setSaveError(null)
+        setFormState((prev) => ({ ...prev, app_logo: reader.result as string }))
+      }
+    }
+    reader.readAsDataURL(file)
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -173,6 +208,65 @@ export function SettingsPage({
                           }))
                         }
                       />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor={appLogoUrlId}>Application Logo</Label>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <div className="flex h-10 items-center justify-center rounded-lg border bg-white px-2">
+                        <img
+                          src={formState.app_logo || '/inboxy-logo.png'}
+                          alt={formState.workspace_name}
+                          className="h-7 w-auto max-w-28 object-contain"
+                        />
+                      </div>
+                      <Input
+                        id={appLogoUrlId}
+                        type="text"
+                        value={
+                          formState.app_logo.startsWith('data:')
+                            ? ''
+                            : formState.app_logo
+                        }
+                        onChange={(e) =>
+                          setFormState((prev) => ({
+                            ...prev,
+                            app_logo: e.target.value,
+                          }))
+                        }
+                        placeholder="/inboxy-logo.png or https://example.com/logo.png"
+                        className="min-w-48 flex-1"
+                      />
+                      <div>
+                        <Label
+                          htmlFor={appLogoFileId}
+                          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-background px-3 text-sm font-medium hover:bg-muted"
+                        >
+                          <ImagePlus className="size-4" aria-hidden="true" />
+                          <span>Upload</span>
+                        </Label>
+                        <input
+                          id={appLogoFileId}
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                          onChange={handleAppLogoUpload}
+                          className="sr-only"
+                        />
+                      </div>
+                      {formState.app_logo && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label="Clear application logo"
+                          onClick={() =>
+                            setFormState((prev) => ({ ...prev, app_logo: '' }))
+                          }
+                        >
+                          <X className="size-4" aria-hidden="true" />
+                        </Button>
+                      )}
                     </div>
                   </div>
 

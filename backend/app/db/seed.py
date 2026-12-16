@@ -27,10 +27,12 @@ def seed_database(db: Session) -> None:
             WorkspaceSetting(
                 id=1,
                 workspace_name="Inboxy Cloud",
+                app_logo="",
                 support_email="ops@inboxy.dev",
                 maintenance_mode=False,
                 require_mfa=True,
                 audit_retention_days=90,
+                is_installed=True,
                 updated_at=now,
             )
         )

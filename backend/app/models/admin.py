@@ -57,10 +57,12 @@ class WorkspaceSetting(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     workspace_name: Mapped[str] = mapped_column(String(120), default="Inboxy Cloud", nullable=False)
+    app_logo: Mapped[str] = mapped_column(Text, default="", nullable=False)
     support_email: Mapped[str] = mapped_column(String(255), default="ops@inboxy.dev", nullable=False)
     maintenance_mode: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     require_mfa: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     audit_retention_days: Mapped[int] = mapped_column(Integer, default=90, nullable=False)
+    is_installed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
 
 

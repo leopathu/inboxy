@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import re
 
 from sqlalchemy import Engine, inspect, text
 
@@ -13,7 +14,7 @@ from app.core.templates import (
     DEFAULT_THANK_YOU_SUBJECT,
 )
 
-LATEST_REVISION = "0002_section3_enhancements"
+LATEST_REVISION = "0003_installer_app_branding"
 
 
 def _add_column_if_missing(
@@ -30,6 +31,13 @@ def _add_column_if_missing(
     if column_name in existing:
         return
     ddl = sqlite_ddl if engine.dialect.name == "sqlite" else (postgres_ddl or sqlite_ddl)
+    if engine.dialect.name == "mysql":
+        ddl = re.sub(
+            r"\bTEXT\s+NOT\s+NULL\s+DEFAULT\s+'[^']*'",
+            "TEXT NULL",
+            ddl,
+            flags=re.IGNORECASE,
+        )
     with engine.begin() as conn:
         conn.execute(text(ddl))
 
@@ -349,6 +357,36 @@ def _apply_0002_section3_enhancements(engine: Engine) -> None:
         _add_column_if_missing(engine, table_name, column_name, sqlite_ddl, postgres_ddl)
 
 
+def _apply_0003_installer_app_branding(engine: Engine) -> None:
+    """Add WorkspaceSetting app_logo & is_installed columns and preserve pre-existing installed DBs."""
+    columns: list[tuple[str, str, str, str | None]] = [
+        (
+            "workspace_settings",
+            "app_logo",
+            "ALTER TABLE workspace_settings ADD COLUMN app_logo TEXT NOT NULL DEFAULT ''",
+            None,
+        ),
+        (
+            "workspace_settings",
+            "is_installed",
+            "ALTER TABLE workspace_settings ADD COLUMN is_installed BOOLEAN NOT NULL DEFAULT 0",
+            "ALTER TABLE workspace_settings ADD COLUMN is_installed BOOLEAN NOT NULL DEFAULT FALSE",
+        ),
+    ]
+    for table_name, column_name, sqlite_ddl, postgres_ddl in columns:
+        _add_column_if_missing(engine, table_name, column_name, sqlite_ddl, postgres_ddl)
+
+    inspector = inspect(engine)
+    if inspector.has_table("users") and inspector.has_table("workspace_settings"):
+        with engine.begin() as conn:
+            user_count = conn.execute(text("SELECT COUNT(*) FROM users")).scalar() or 0
+            if user_count > 0:
+                if engine.dialect.name == "sqlite":
+                    conn.execute(text("UPDATE workspace_settings SET is_installed = 1 WHERE id = 1"))
+                else:
+                    conn.execute(text("UPDATE workspace_settings SET is_installed = TRUE WHERE id = 1"))
+
+
 def run_migrations(engine: Engine) -> list[str]:
     """Run any unapplied schema revisions idempotently and return newly applied version IDs."""
     applied = _applied_versions(engine)
@@ -357,6 +395,7 @@ def run_migrations(engine: Engine) -> list[str]:
     steps: list[tuple[str, str, callable]] = [
         ("0001_initial_schema", "Baseline Inboxy schema & legacy column backfill", _apply_0001_legacy_columns),
         ("0002_section3_enhancements", "Brand SMTP mapping and A/B split testing columns", _apply_0002_section3_enhancements),
+        ("0003_installer_app_branding", "Installer status and custom app logo columns", _apply_0003_installer_app_branding),
     ]
     for version, description, fn in steps:
         if version not in applied:

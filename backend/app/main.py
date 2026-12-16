@@ -7,18 +7,19 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.v1.endpoints import public_tracking
 from app.api.v1.router import api_router
 from app.core.config import settings
-from app.db.database import Base, SessionLocal, engine
+from app.db import database
 from app.db.migrations import run_migrations
 from app.db.seed import seed_database
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    """Ensure tables exist, run versioned migrations, seed initial data, and run delivery scheduler."""
-    Base.metadata.create_all(bind=engine)
-    run_migrations(engine)
-    with SessionLocal() as db:
-        seed_database(db)
+    """Ensure tables exist, run versioned migrations, optionally seed demo data, and run delivery scheduler."""
+    database.Base.metadata.create_all(bind=database.engine)
+    run_migrations(database.engine)
+    if settings.auto_seed_demo:
+        with database.SessionLocal() as db:
+            seed_database(db)
 
     stop_event = asyncio.Event()
 

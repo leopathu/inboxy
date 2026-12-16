@@ -1,8 +1,6 @@
 services:
   postgres:
     image: postgres:16-alpine
-    profiles:
-      - postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-inboxy}
@@ -18,14 +16,39 @@ services:
       timeout: 5s
       retries: 5
 
+  mysql:
+    image: mysql:8.4
+    profiles:
+      - mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-inboxy_root_pass}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-inboxy}
+      MYSQL_USER: ${MYSQL_USER:-inboxy}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-inboxy_dev_pass}
+    ports:
+      - "${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u$$MYSQL_USER -p$$MYSQL_PASSWORD"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   backend:
     build:
       context: ./backend
       dockerfile: Dockerfile
     restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
     environment:
       APP_NAME: ${APP_NAME:-Inboxy Admin API}
-      DATABASE_URL: ${DATABASE_URL:-sqlite:////app/data/inboxy_admin.db}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://inboxy:inboxy_dev_pass@postgres:5432/inboxy}
+      INBOXY_CONFIG_FILE: ${INBOXY_CONFIG_FILE:-/app/data/inboxy.config.json}
+      AUTO_SEED_DEMO: ${AUTO_SEED_DEMO:-false}
       SECRET_KEY: ${SECRET_KEY:-}
       SESSION_TTL_MINUTES: ${SESSION_TTL_MINUTES:-10080}
       SMTP_DELIVERY_ENABLED: ${SMTP_DELIVERY_ENABLED:-true}
@@ -55,3 +78,4 @@ services:
 volumes:
   inboxy_db:
   postgres_data:
+  mysql_data:

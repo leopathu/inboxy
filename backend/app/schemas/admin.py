@@ -104,10 +104,12 @@ class ActivityListResponse(BaseModel):
 class WorkspaceSettingRead(BaseModel):
     id: int
     workspace_name: str
+    app_logo: str = ""
     support_email: EmailStr
     maintenance_mode: bool
     require_mfa: bool
     audit_retention_days: int
+    is_installed: bool = True
     updated_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -115,6 +117,7 @@ class WorkspaceSettingRead(BaseModel):
 
 class WorkspaceSettingUpdate(BaseModel):
     workspace_name: str = Field(..., min_length=2, max_length=120)
+    app_logo: str = Field(default="", max_length=700_000)
     support_email: EmailStr
     maintenance_mode: bool
     require_mfa: bool
@@ -873,3 +876,66 @@ class BrandDomainDnsResponse(BaseModel):
     resolver_available: bool
     overall_status: Literal["verified", "partial", "unverified", "offline"]
     records: list[DnsRecordCheck]
+
+
+DatabaseEngineType = Literal["postgresql", "mysql", "sqlite", "custom"]
+
+
+class DatabaseConfigPayload(BaseModel):
+    db_type: DatabaseEngineType = "postgresql"
+    use_configured_env_db: bool = False
+    sqlite_path: str = Field(default="./inboxy_admin.db", max_length=400)
+    pg_host: str = Field(default="localhost", max_length=255)
+    pg_port: int = Field(default=5432, ge=1, le=65535)
+    pg_database: str = Field(default="inboxy", max_length=128)
+    pg_username: str = Field(default="postgres", max_length=128)
+    pg_password: str = Field(default="", max_length=256)
+    pg_sslmode: str = Field(default="prefer", max_length=32)
+    mysql_host: str = Field(default="localhost", max_length=255)
+    mysql_port: int = Field(default=3306, ge=1, le=65535)
+    mysql_database: str = Field(default="inboxy", max_length=128)
+    mysql_username: str = Field(default="root", max_length=128)
+    mysql_password: str = Field(default="", max_length=256)
+    custom_url: str = Field(default="", max_length=500)
+
+
+class InstallStatusResponse(BaseModel):
+    installed: bool
+    app_name: str
+    app_logo: str
+    current_database_dialect: str
+    sqlite_default_path: str
+    env_database_configured: bool = False
+    masked_database_url: str = ""
+    default_db_config: dict[str, Any] = Field(default_factory=dict)
+
+
+class InstallTestDatabaseResponse(BaseModel):
+    ok: bool
+    dialect: str
+    masked_url: str
+    message: str
+
+
+class InstallCompleteRequest(BaseModel):
+    app_name: str = Field(..., min_length=2, max_length=120)
+    app_logo: str = Field(default="", max_length=700_000)
+    company: str = Field(default="", max_length=120)
+    support_email: EmailStr
+    timezone: str = Field(default="UTC", min_length=2, max_length=64)
+    require_mfa: bool = False
+    seed_demo_data: bool = False
+    admin_name: str = Field(..., min_length=2, max_length=120)
+    admin_email: EmailStr
+    admin_password: str = Field(..., min_length=8, max_length=128)
+    database: DatabaseConfigPayload = Field(default_factory=DatabaseConfigPayload)
+
+
+class InstallCompleteResponse(BaseModel):
+    installed: bool
+    app_name: str
+    app_logo: str
+    masked_database_url: str
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    user: AuthUserRead

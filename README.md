@@ -1,46 +1,48 @@
-# Inboxy Admin Portal
+<p align="center">
+  <img src="frontend/public/inboxy-logo.png" alt="Inboxy Logo" height="84" />
+</p>
 
-Full-stack admin portal built with **FastAPI** (Python, SQLAlchemy, SQLite) on the backend and **React + TypeScript + Vite + Tailwind CSS + shadcn/ui** on the frontend.
+# Inboxy Email Marketing & Automation Platform
 
-## Project Structure
+Open-source, self-hosted multi-brand email marketing, list management, and visual automation platform built with **FastAPI** (Python, SQLAlchemy, Alembic) and **React + TypeScript + Vite + Tailwind CSS + shadcn/ui**.
 
-```text
-inboxy/
-├── backend/                # FastAPI REST API + SQLite persistence
-│   ├── app/
-│   │   ├── api/v1/         # Health, dashboard, users, activity, settings routes
-│   │   ├── core/           # Pydantic Settings configuration
-│   │   ├── db/             # SQLAlchemy engine, session, and demo seed data
-│   │   ├── models/         # ORM models
-│   │   └── schemas/        # Pydantic v2 request/response schemas
-│   ├── tests/              # Pytest API test suite
-│   ├── pyproject.toml
-│   └── requirements.txt
-└── frontend/               # React + Vite + shadcn/ui admin dashboard
-    ├── src/
-    │   ├── components/     # shadcn/ui primitives & admin shell components
-    │   ├── pages/          # Overview, Users, Activity Logs, Settings
-    │   └── lib/            # API client, theme helper, utilities
-    └── vite.config.ts      # Dev proxy for /api -> http://127.0.0.1:8000
-```
+## Supported Databases
+
+- **PostgreSQL** *(Default)* — Recommended for production deployments (enabled by default in `compose.yaml` via `postgresql+psycopg://...`).
+- **MySQL / MariaDB** — Selectable during web installation (`mysql+pymysql://...`, optional `--profile mysql` in `compose.yaml`).
+- **SQLite** — Zero-config embedded database selectable during web installation (`sqlite:///...`) or local development.
+
+## First-Run Web Installer (`/install`)
+
+On first launch against an empty database, visiting the portal opens the guided Setup Wizard (`/install`) to configure:
+1. **Application Identity**: Application Name, Application Logo (URL or image upload), Organization, Support Email, and Timezone.
+2. **Super Admin Account**: Full Name, Email, and Password.
+3. **Database Engine**: **PostgreSQL (Default)**, **MySQL / MariaDB**, **SQLite**, or Custom SQLAlchemy URL, complete with live **"Test Database Connection"** verification.
+
+*(Optional)* Set `AUTO_SEED_DEMO=true` in `.env` / environment variables to skip the installer and pre-populate demo brands, lists, and campaigns on startup.
 
 ## Quick Start
 
-### Option A: Docker Compose (Recommended)
+### Option A: Docker Compose (Recommended — PostgreSQL by default)
 
 ```bash
 docker compose up --build -d
 ```
 
-- Admin Portal UI: `http://localhost:3000` (Nginx serves the production bundle and proxies `/api/*` to FastAPI)
-- FastAPI Swagger UI: `http://localhost:8000/docs`
-- SQLite data persists in the `inboxy_db` Docker volume.
+- When running via Docker Compose, `DATABASE_URL` is automatically injected into the backend container, and the Setup Wizard (`/install`) auto-detects it via **"Use Docker / Environment Database Automatically"**.
+- If entering credentials manually (or connecting external tools), the default Compose values from `compose.yaml` / `.env.example` are:
+  - **PostgreSQL (default)**: Host `postgres`, Port `5432`, Database `inboxy`, Username `inboxy`, Password `inboxy_dev_pass`
+  - **MySQL (`--profile mysql`)**: Host `mysql`, Port `3306`, Database `inboxy`, Username `inboxy`, Password `inboxy_dev_pass`
 
-Override host ports if needed (see `.env.example`):
+To spin up an optional **MySQL** container alongside the stack:
 
 ```bash
-FRONTEND_PORT=8080 BACKEND_PORT=8001 docker compose up --build -d
+docker compose --profile mysql up --build -d
 ```
+
+- Web UI / Setup Wizard: `http://localhost:3000`
+- FastAPI Swagger UI: `http://localhost:8000/docs`
+- Runtime config & persistent volume live in `inboxy_db` and `postgres_data`.
 
 Stop containers:
 
@@ -60,9 +62,6 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 ```
 
-- Interactive Swagger UI: `http://127.0.0.1:8000/docs`
-- Health check: `http://127.0.0.1:8000/api/v1/health`
-
 Run backend tests:
 
 ```bash
@@ -75,8 +74,9 @@ cd backend
 ```bash
 cd frontend
 pnpm install
+pnpm lint
+pnpm build
 pnpm dev
 ```
 
-- Admin Portal URL: `http://localhost:5173`
-- API requests to `/api/*` are proxied to `http://127.0.0.1:8000` by Vite in development.
+- Local UI: `http://localhost:5173` (proxies `/api/*` to `http://127.0.0.1:8000`).
