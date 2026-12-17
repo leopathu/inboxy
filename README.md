@@ -2,11 +2,11 @@
   <img src="frontend/public/inboxy-logo.png" alt="Inboxy Logo" height="84" />
 </p>
 
-# Inboxy Email Marketing & Automation Platform (`v1.0.0`)
+# Inboxy Email Marketing & Automation Platform (`v1.2.0`)
 
-Open-source, self-hosted multi-brand email marketing, list management, and visual automation platform built with **FastAPI** (Python, SQLAlchemy, Alembic) and **React + TypeScript + Vite + Tailwind CSS + shadcn/ui**.
+Open-source, self-hosted multi-brand email marketing, transactional delivery, visual automation, and AI copilot platform built with **FastAPI** (Python, SQLAlchemy, Alembic) and **React + TypeScript + Vite + Tailwind CSS + shadcn/ui**.
 
-> **Release `v1.0.0`** — See [CHANGELOG.md](CHANGELOG.md) for the full release notes and [ROADMAP.md](ROADMAP.md) for implemented architecture details.
+> **Release `v1.2.0`** — Adds Multi-Provider AI Connections (OpenAI, Claude, AWS Bedrock, Azure AI Foundry, Gemini, Custom), RBAC-enforced AI Management Copilot (`Ctrl/Cmd+K`), Transactional Email REST API, built-in 2048-bit RSA DKIM signing, Custom CNAME Tracking Domains, Outbound HMAC Webhooks, Visual Block Email Builder, Dark-Mode Preview, Automated A/B Winner Rollout, TOTP 2FA, GDPR Export/Erasure, Standalone Worker profile, and Prometheus `/metrics`. See [CHANGELOG.md](CHANGELOG.md) and [ROADMAP.md](ROADMAP.md).
 
 ## Supported Databases
 

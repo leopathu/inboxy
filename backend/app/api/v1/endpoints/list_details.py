@@ -4,7 +4,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import func, or_
@@ -17,6 +17,7 @@ from app.api.v1.endpoints.brands import (
     sync_matching_brand_segments,
 )
 from app.core.auth import AuthPrincipal, require_brand_editor, require_brand_viewer
+from app.core.rate_limit import subscribe_rate_limiter
 from app.db.database import get_db
 from app.models.admin import (
     ActivityLog,
@@ -35,6 +36,7 @@ from app.services.delivery import (
     ensure_subscriber_token,
     select_active_smtp_server,
 )
+from app.services.webhooks_outbound import dispatch_brand_webhook_event
 from app.schemas.admin import (
     BrandListRead,
     BrandListUpdate,
@@ -56,6 +58,7 @@ from app.schemas.admin import (
     MassUnsubscribeResponse,
     SegmentCondition,
     SubscribeFormSubmitRequest,
+    SubscriberGdprExportResponse,
 )
 
 router = APIRouter(prefix="/brands/{brand_id}/lists/{list_id}", tags=["brand-list-detail"])
@@ -720,9 +723,18 @@ def submit_subscribe_form(
     brand_id: int,
     list_id: int,
     payload: SubscribeFormSubmitRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> BrandSubscriberRead:
-    """Handle a Subscribe Form submission with honeypot/CAPTCHA anti-spam checks and Single/Double Opt-In."""
+    """Handle a Subscribe Form submission with rate limiting, honeypot/CAPTCHA anti-spam checks and Single/Double Opt-In."""
+    client_ip = request.client.host if request.client else "local"
+    allowed, retry_after = subscribe_rate_limiter.allow(f"{client_ip}:{brand_id}:{list_id}")
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Rate limit exceeded. Retry in {retry_after}s.",
+            headers={"Retry-After": str(retry_after)},
+        )
     if payload.website_hp.strip():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -738,7 +750,7 @@ def submit_subscribe_form(
 
     _, brand_list = _get_brand_and_list(brand_id, list_id, db)
     initial_status = "unconfirmed" if brand_list.opt_in_type == "double" else "active"
-    return _create_list_subscriber_internal(
+    created = _create_list_subscriber_internal(
         brand_id=brand_id,
         list_id=list_id,
         payload=BrandSubscriberCreate(
@@ -753,6 +765,105 @@ def submit_subscribe_form(
         db=db,
         from_subscribe_form=True,
     )
+    dispatch_brand_webhook_event(
+        brand_id,
+        "subscriber.created",
+        {"subscriber_id": created.id, "email": str(created.email), "list_id": list_id, "status": created.status},
+        db,
+    )
+    db.commit()
+    return created
+
+
+@router.get("/subscribers/{subscriber_id}/gdpr-export", response_model=SubscriberGdprExportResponse)
+def export_subscriber_gdpr_data(
+    brand_id: int,
+    list_id: int,
+    subscriber_id: int,
+    _: AuthPrincipal = Depends(require_brand_viewer),
+    db: Session = Depends(get_db),
+) -> SubscriberGdprExportResponse:
+    """Export complete GDPR-portable profile and delivery/tracking history for a subscriber."""
+    _get_brand_and_list(brand_id, list_id, db)
+    sub = (
+        db.query(BrandSubscriber)
+        .filter(BrandSubscriber.id == subscriber_id, BrandSubscriber.brand_id == brand_id)
+        .first()
+    )
+    if not sub:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Subscriber not found.")
+    jobs = (
+        db.query(EmailSendJob)
+        .filter(EmailSendJob.brand_id == brand_id, EmailSendJob.recipient_email == sub.email.lower())
+        .order_by(EmailSendJob.id.desc())
+        .all()
+    )
+    history = [
+        {
+            "job_id": j.id,
+            "send_uuid": j.send_uuid,
+            "subject": j.subject,
+            "status": j.status,
+            "sent_at": j.sent_at.isoformat() if j.sent_at else None,
+            "opened_at": j.opened_at.isoformat() if j.opened_at else None,
+            "clicked_at": j.clicked_at.isoformat() if j.clicked_at else None,
+        }
+        for j in jobs
+    ]
+    return SubscriberGdprExportResponse(
+        brand_id=brand_id,
+        subscriber=serialize_subscriber(sub),
+        send_history=history,
+        exported_at=utc_now(),
+    )
+
+
+@router.delete("/subscribers/{subscriber_id}/gdpr-erase")
+def erase_subscriber_gdpr_pii(
+    brand_id: int,
+    list_id: int,
+    subscriber_id: int,
+    _: AuthPrincipal = Depends(require_brand_editor),
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    """Anonymize/erase subscriber PII for GDPR Right-to-Erasure while preserving anonymized stats."""
+    _get_brand_and_list(brand_id, list_id, db)
+    sub = (
+        db.query(BrandSubscriber)
+        .filter(BrandSubscriber.id == subscriber_id, BrandSubscriber.brand_id == brand_id)
+        .first()
+    )
+    if not sub:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Subscriber not found.")
+
+    anon_email = f"erased-{sub.id}@redacted.inboxy.dev"
+    old_email = sub.email.lower()
+    sub.name = "Erased Subscriber"
+    sub.email = anon_email
+    sub.mobile = ""
+    sub.status = "unsubscribed"
+    sub.custom_fields_json = "{}"
+
+    for job in (
+        db.query(EmailSendJob)
+        .filter(EmailSendJob.brand_id == brand_id, EmailSendJob.recipient_email == old_email)
+        .all()
+    ):
+        job.recipient_email = anon_email
+
+    db.add(
+        ActivityLog(
+            actor_name="GDPR Erasure",
+            actor_email="privacy@inboxy.dev",
+            action="Anonymized subscriber PII (GDPR)",
+            target=f"Subscriber #{sub.id}",
+            status="warning",
+            details="Personal contact data erased.",
+            created_at=utc_now(),
+        )
+    )
+    db.commit()
+    return {"status": "erased", "anonymized_email": anon_email}
 
 
 @router.post(

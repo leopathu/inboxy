@@ -25,9 +25,11 @@ import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from 'recharts'
 import type { BrandSection } from '@/components/admin-sidebar'
 import { BrandAutomationsSection } from '@/components/brand-automations-section'
 import { BrandBlocklistSection } from '@/components/brand-blocklist-section'
+import { BrandDomainsWebhooksSection } from '@/components/brand-domains-webhooks-section'
 import { BrandLimitFields } from '@/components/brand-limit-fields'
 import { BrandListsSection } from '@/components/brand-lists-section'
 import { BrandTemplatesSection } from '@/pages/brand-templates-page'
+import { BrandTransactionalSection } from '@/pages/transactional-page'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -77,6 +79,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   adminApi,
+  type AiProvider,
   type Brand,
   type BrandDashboardResponse,
   type BrandDomainDnsResponse,
@@ -166,8 +169,10 @@ export function BrandDashboardPage({
     sending_limit: brand.sending_limit,
     reset_day_of_month: brand.reset_day_of_month,
     smtp_server_id: brand.smtp_server_id ?? null,
+    ai_provider_id: brand.ai_provider_id ?? null,
   })
   const [smtpServers, setSmtpServers] = useState<SmtpServer[]>([])
+  const [aiProviders, setAiProviders] = useState<AiProvider[]>([])
   const [dkimSelector, setDkimSelector] = useState('inboxy')
   const [dnsCheck, setDnsCheck] = useState<BrandDomainDnsResponse | null>(null)
   const [dnsChecking, setDnsChecking] = useState(false)
@@ -217,21 +222,28 @@ export function BrandDashboardPage({
       sending_limit: brand.sending_limit,
       reset_day_of_month: brand.reset_day_of_month,
       smtp_server_id: brand.smtp_server_id ?? null,
+      ai_provider_id: brand.ai_provider_id ?? null,
     })
 
     async function load() {
       try {
-        const [data, smtpRes] = await Promise.all([
+        const [data, smtpRes, aiRes] = await Promise.all([
           adminApi.getBrandDashboard(brand.id),
           adminApi.listSmtpServers().catch(() => ({
             items: [] as SmtpServer[],
             total: 0,
             default_server_id: null,
           })),
+          adminApi.listAiProviders().catch(() => ({
+            items: [] as AiProvider[],
+            total: 0,
+            default_provider_id: null,
+          })),
         ])
         if (!ignore) {
           setDashboard(data)
           setSmtpServers(smtpRes.items)
+          setAiProviders(aiRes.items)
           setError(null)
         }
       } catch (err) {
@@ -759,6 +771,11 @@ export function BrandDashboardPage({
         />
       )}
 
+      {/* SECTION: Brand Transactional API */}
+      {activeSection === 'brand-transactional' && (
+        <BrandTransactionalSection brand={activeBrand} />
+      )}
+
       {/* SECTION: Brand Lists */}
       {activeSection === 'brand-lists' && (
         <BrandListsSection
@@ -1159,6 +1176,41 @@ export function BrandDashboardPage({
                   </SelectContent>
                 </Select>
               </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="brand-settings-ai">
+                  Preferred AI Model Override
+                </Label>
+                <Select
+                  value={
+                    settingsForm.ai_provider_id
+                      ? String(settingsForm.ai_provider_id)
+                      : 'default'
+                  }
+                  onValueChange={(value) => {
+                    if (!value) return
+                    setSettingsForm((prev) => ({
+                      ...prev,
+                      ai_provider_id:
+                        value === 'default' ? null : Number(value),
+                    }))
+                  }}
+                >
+                  <SelectTrigger id="brand-settings-ai" className="w-full">
+                    <SelectValue placeholder="Use System Default AI Model" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="default">
+                      Use System Default AI Model
+                    </SelectItem>
+                    {aiProviders.map((prov) => (
+                      <SelectItem key={prov.id} value={String(prov.id)}>
+                        {prov.name} ({prov.model_id})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </CardContent>
 
             <CardFooter className="mt-4 justify-end border-t pt-4">
@@ -1281,6 +1333,12 @@ export function BrandDashboardPage({
             )}
           </CardContent>
         </Card>
+      )}
+
+      {activeSection === 'brand-settings' && (
+        <div className="max-w-4xl">
+          <BrandDomainsWebhooksSection brand={activeBrand} />
+        </div>
       )}
 
       {/* Add Subscriber Dialog */}

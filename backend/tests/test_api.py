@@ -74,7 +74,7 @@ def test_health(client: TestClient) -> None:
     assert response.status_code == 200
     payload = response.json()
     assert payload["status"] == "ok"
-    assert payload["version"] == "1.0.0"
+    assert payload["version"] == "1.2.0"
 
 
 def test_dashboard_overview(client: TestClient) -> None:
@@ -1505,6 +1505,7 @@ def test_section3_templates_ab_testing_reports_smtp_dns_and_public_subscribe(
         "0001_initial_schema",
         "0002_section3_enhancements",
         "0003_installer_app_branding",
+        "0004_v1_2_features",
     ]
     assert run_migrations(test_engine) == []
 
@@ -1712,7 +1713,7 @@ def test_section3_templates_ab_testing_reports_smtp_dns_and_public_subscribe(
     assert resend_resp.status_code == 200
     assert resend_resp.json()["queued_count"] == 1
 
-    assert LATEST_REVISION == "0003_installer_app_branding"
+    assert LATEST_REVISION == "0004_v1_2_features"
 
 
 def test_first_run_web_installer_branding_admin_and_database_config(

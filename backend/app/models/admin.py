@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.templates import (
@@ -31,6 +31,8 @@ class User(Base):
     department: Mapped[str] = mapped_column(String(80), default="Operations", nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     assigned_brand_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    totp_secret: Mapped[str] = mapped_column(String(128), default="", nullable=False)
+    totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     last_active: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
@@ -98,6 +100,9 @@ class Brand(Base):
     smtp_server_id: Mapped[int | None] = mapped_column(
         ForeignKey("smtp_servers.id", ondelete="SET NULL"), index=True, nullable=True
     )
+    ai_provider_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ai_providers.id", ondelete="SET NULL"), index=True, nullable=True
+    )
     admin_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
     admin_email: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
@@ -129,6 +134,11 @@ class BrandCampaign(Base):
     ab_sample_percent: Mapped[int] = mapped_column(Integer, default=20, nullable=False)
     ab_winner_metric: Mapped[str] = mapped_column(String(24), default="open_rate", nullable=False)
     ab_winner_variant: Mapped[str] = mapped_column(String(8), default="", nullable=False)
+    ab_wait_hours: Mapped[int] = mapped_column(Integer, default=4, nullable=False)
+    ab_eval_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ab_auto_pick_winner: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    blocks_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    timezone_send_local: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     list_ids_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     scheduled_at: Mapped[str] = mapped_column(String(64), default="", nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="sent", nullable=False)
@@ -148,6 +158,7 @@ class BrandTemplate(Base):
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     subject: Mapped[str] = mapped_column(String(200), nullable=False)
     body_html: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    blocks_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
 
@@ -346,6 +357,8 @@ class EmailSendJob(Base):
     plain_text: Mapped[str] = mapped_column(Text, default="", nullable=False)
     unsubscribe_token: Mapped[str] = mapped_column(String(96), default="", nullable=False)
     variant: Mapped[str] = mapped_column(String(8), default="", nullable=False)
+    job_type: Mapped[str] = mapped_column(String(24), default="campaign", index=True, nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), default="", index=True, nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="queued", index=True, nullable=False)
     attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     max_attempts: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
@@ -420,3 +433,123 @@ class AutomationEnrollment(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
     )
+
+
+class AiProviderConfig(Base):
+    """Configured AI model provider (OpenAI, Claude, AWS Bedrock, Azure Foundry, Gemini, Custom)."""
+
+    __tablename__ = "ai_providers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    provider: Mapped[str] = mapped_column(String(32), default="openai", nullable=False)
+    model_id: Mapped[str] = mapped_column(String(160), default="gpt-4o-mini", nullable=False)
+    base_url: Mapped[str] = mapped_column(String(500), default="", nullable=False)
+    region: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    deployment_name: Mapped[str] = mapped_column(String(160), default="", nullable=False)
+    api_version: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    access_key_id: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    api_key_secret: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    extra_secret: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    temperature: Mapped[float] = mapped_column(Float, default=0.4, nullable=False)
+    max_tokens: Mapped[int] = mapped_column(Integer, default=1200, nullable=False)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+
+class AiConversation(Base):
+    """Persisted AI copilot conversation thread scoped to user and optional brand."""
+
+    __tablename__ = "ai_conversations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True)
+    user_email: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
+    brand_id: Mapped[int | None] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True, nullable=True)
+    title: Mapped[str] = mapped_column(String(200), default="New Assistant Thread", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+
+class AiMessage(Base):
+    """Individual user or assistant turn inside an AiConversation."""
+
+    __tablename__ = "ai_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    conversation_id: Mapped[int] = mapped_column(
+        ForeignKey("ai_conversations.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    role: Mapped[str] = mapped_column(String(24), nullable=False)
+    content: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    tool_calls_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    pending_action_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    action_status: Mapped[str] = mapped_column(String(24), default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class BrandSendingDomain(Base):
+    """Managed DKIM keypair and custom CNAME tracking domain for a brand."""
+
+    __tablename__ = "brand_sending_domains"
+    __table_args__ = (
+        UniqueConstraint("brand_id", "domain", name="uq_brand_sending_domain"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    brand_id: Mapped[int] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True, nullable=False)
+    domain: Mapped[str] = mapped_column(String(255), index=True, nullable=False)
+    dkim_selector: Mapped[str] = mapped_column(String(64), default="inboxy", nullable=False)
+    dkim_private_key_encrypted: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    dkim_public_key_pem: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    dkim_dns_txt: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    tracking_domain: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    dkim_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    tracking_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+
+class BrandWebhookEndpoint(Base):
+    """Outbound webhook subscription for real-time subscriber & email events."""
+
+    __tablename__ = "brand_webhook_endpoints"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    brand_id: Mapped[int] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True, nullable=False)
+    url: Mapped[str] = mapped_column(String(500), nullable=False)
+    description: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    signing_secret_encrypted: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    events_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
+    )
+
+
+class WebhookDeliveryLog(Base):
+    """Delivery attempt audit record for an outbound BrandWebhookEndpoint."""
+
+    __tablename__ = "webhook_delivery_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    brand_id: Mapped[int] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), index=True, nullable=False)
+    endpoint_id: Mapped[int] = mapped_column(
+        ForeignKey("brand_webhook_endpoints.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    event_type: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    payload_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    response_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    response_body: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="delivered", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)

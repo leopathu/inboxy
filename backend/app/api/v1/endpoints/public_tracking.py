@@ -27,6 +27,7 @@ from app.services.delivery import (
     recalculate_campaign_metrics,
     select_active_smtp_server,
 )
+from app.services.webhooks_outbound import dispatch_brand_webhook_event
 
 router = APIRouter(tags=["public-tracking"])
 public_router = APIRouter(prefix="/public", tags=["public-forms"])
@@ -80,6 +81,12 @@ def track_open(send_id: str, db: Session = Depends(get_db)) -> Response:
             _mark_subscriber_engagement(job.subscriber_id, "opened", db)
             if job.campaign_id:
                 recalculate_campaign_metrics(job.campaign_id, db)
+            dispatch_brand_webhook_event(
+                job.brand_id,
+                "email.opened",
+                {"send_uuid": job.send_uuid, "email": job.recipient_email, "campaign_id": job.campaign_id},
+                db,
+            )
             db.commit()
     return Response(
         content=_TRANSPARENT_1X1_PNG,
@@ -110,6 +117,16 @@ def track_click(link_id: str, db: Session = Depends(get_db)) -> Response:
     if link.campaign_id:
         recalculate_campaign_metrics(link.campaign_id, db)
 
+    dispatch_brand_webhook_event(
+        link.brand_id,
+        "email.clicked",
+        {
+            "send_job_id": link.send_job_id,
+            "destination_url": link.destination_url,
+            "campaign_id": link.campaign_id,
+        },
+        db,
+    )
     db.commit()
     return RedirectResponse(url=link.destination_url, status_code=status.HTTP_302_FOUND)
 
@@ -185,6 +202,12 @@ def confirm_double_opt_in(token: str, db: Session = Depends(get_db)) -> Response
         db.flush()
         if sub.list_id:
             sync_matching_brand_segments(sub.brand_id, sub.list_id, db)
+        dispatch_brand_webhook_event(
+            sub.brand_id,
+            "subscriber.confirmed",
+            {"subscriber_id": sub.id, "email": sub.email, "list_id": sub.list_id},
+            db,
+        )
 
     db.commit()
 
@@ -271,6 +294,12 @@ def _process_unsubscribe(token: str, db: Session) -> tuple[BrandSubscriber | Non
         db.flush()
         if sub.list_id:
             sync_matching_brand_segments(sub.brand_id, sub.list_id, db)
+        dispatch_brand_webhook_event(
+            sub.brand_id,
+            "subscriber.unsubscribed",
+            {"subscriber_id": sub.id, "email": sub.email, "list_id": sub.list_id},
+            db,
+        )
 
     db.commit()
     return sub, brand_list

@@ -6,7 +6,7 @@ import smtplib
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
-from sqlalchemy import func, or_
+from sqlalchemy import case, func, or_
 from sqlalchemy.orm import Session
 
 from app.api.v1.endpoints.blocklist import find_blocklist_match
@@ -18,6 +18,7 @@ from app.models.admin import (
     BrandAutomation,
     BrandCampaign,
     BrandList,
+    BrandSendingDomain,
     BrandSubscriber,
     EmailSendJob,
     SmtpServer,
@@ -25,6 +26,8 @@ from app.models.admin import (
     TrackedLink,
     utc_now,
 )
+from app.services.dkim import build_dkim_signature_header
+from app.services.webhooks_outbound import dispatch_brand_webhook_event
 
 SmtpTransportFn = Callable[[SmtpServer, EmailSendJob], None]
 
@@ -117,6 +120,26 @@ def _personalize_text(
     return out
 
 
+def _resolve_tracking_base(brand_id: int | None, db: Session) -> str:
+    if brand_id is None:
+        return ""
+    domain_rec = (
+        db.query(BrandSendingDomain)
+        .filter(
+            BrandSendingDomain.brand_id == brand_id,
+            BrandSendingDomain.tracking_domain != "",
+        )
+        .order_by(BrandSendingDomain.tracking_verified.desc(), BrandSendingDomain.id.desc())
+        .first()
+    )
+    if domain_rec and domain_rec.tracking_domain.strip():
+        host = domain_rec.tracking_domain.strip().rstrip("/")
+        if host.startswith("http://") or host.startswith("https://"):
+            return host
+        return f"https://{host}"
+    return ""
+
+
 def _rewrite_tracking(
     html: str,
     job: EmailSendJob,
@@ -124,8 +147,14 @@ def _rewrite_tracking(
     track_clicks: bool,
     query_string: str,
     db: Session,
+    brand_id: int | None = None,
 ) -> str:
     rendered = html
+    tracking_base = _resolve_tracking_base(brand_id or job.brand_id, db)
+
+    if tracking_base:
+        rendered = rendered.replace('href="/webversion/', f'href="{tracking_base}/webversion/')
+        rendered = rendered.replace('href="/unsubscribe/', f'href="{tracking_base}/unsubscribe/')
 
     if track_clicks:
         def _link_sub(match: re.Match[str]) -> str:
@@ -143,7 +172,7 @@ def _rewrite_tracking(
                     created_at=utc_now(),
                 )
             )
-            return f"href={quote}/t/click/{link_token}{quote}"
+            return f"href={quote}{tracking_base}/t/click/{link_token}{quote}"
 
         rendered = _HREF_PATTERN.sub(_link_sub, rendered)
     elif query_string.strip():
@@ -153,7 +182,7 @@ def _rewrite_tracking(
         )
 
     if track_opens:
-        pixel = f'<img src="/t/open/{job.send_uuid}.png" width="1" height="1" alt="" style="display:none" />'
+        pixel = f'<img src="{tracking_base}/t/open/{job.send_uuid}.png" width="1" height="1" alt="" style="display:none" />'
         if "</body>" in rendered.lower():
             rendered = re.sub(r"</body>", f"{pixel}</body>", rendered, count=1, flags=re.IGNORECASE)
         else:
@@ -254,8 +283,8 @@ def _within_brand_and_smtp_quotas(
     return True, ""
 
 
-def default_smtp_transport(smtp_server: SmtpServer, job: EmailSendJob) -> None:
-    """Transmit a single EmailSendJob over SMTP/SMTPS using standard library smtplib."""
+def build_outbound_email_message(job: EmailSendJob, db: Session | None = None) -> EmailMessage:
+    """Assemble RFC 5322 EmailMessage and attach DKIM-Signature when a brand DKIM domain key exists."""
     msg = EmailMessage()
     msg["Subject"] = job.subject
     msg["From"] = f"{job.from_name} <{job.from_email}>" if job.from_name else job.from_email
@@ -269,6 +298,37 @@ def default_smtp_transport(smtp_server: SmtpServer, job: EmailSendJob) -> None:
     msg.set_content(job.plain_text or "View the HTML version of this email.")
     if job.body_html:
         msg.add_alternative(job.body_html, subtype="html")
+
+    if db is not None and "@" in (job.from_email or ""):
+        sender_domain = job.from_email.split("@")[-1].strip().lower()
+        sending_domain = (
+            db.query(BrandSendingDomain)
+            .filter(
+                BrandSendingDomain.brand_id == job.brand_id,
+                func.lower(BrandSendingDomain.domain) == sender_domain,
+                BrandSendingDomain.dkim_private_key_encrypted != "",
+            )
+            .first()
+        )
+        if sending_domain:
+            private_pem = decrypt_secret(sending_domain.dkim_private_key_encrypted)
+            if private_pem:
+                sig_header = build_dkim_signature_header(
+                    bytes(msg),
+                    domain=sending_domain.domain,
+                    selector=sending_domain.dkim_selector,
+                    private_pem=private_pem,
+                )
+                msg["DKIM-Signature"] = sig_header
+
+    return msg
+
+
+def default_smtp_transport(
+    smtp_server: SmtpServer, job: EmailSendJob, db: Session | None = None
+) -> None:
+    """Transmit a single EmailSendJob over SMTP/SMTPS using standard library smtplib."""
+    msg = build_outbound_email_message(job, db=db)
 
     password = decrypt_secret(smtp_server.password_secret)
     if smtp_server.encryption == "ssl":
@@ -352,7 +412,12 @@ def _enqueue_job_for_subscriber(
     return job
 
 
-def enqueue_campaign_jobs(brand: Brand, campaign: BrandCampaign, db: Session) -> int:
+def enqueue_campaign_jobs(
+    brand: Brand,
+    campaign: BrandCampaign,
+    db: Session,
+    now: datetime | None = None,
+) -> int:
     """Create queued EmailSendJob rows for active, unblocked subscribers in campaign lists (with A/B split support)."""
     try:
         raw_lists = json.loads(campaign.list_ids_json or "[]")
@@ -403,7 +468,7 @@ def enqueue_campaign_jobs(brand: Brand, campaign: BrandCampaign, db: Session) ->
 
     smtp_srv = select_active_smtp_server(db, brand_id=brand.id)
     created_count = 0
-    now = utc_now()
+    now = now or utc_now()
 
     if campaign.is_ab_test and not campaign.ab_winner_variant:
         if len(eligible) == 1:
@@ -429,6 +494,8 @@ def enqueue_campaign_jobs(brand: Brand, campaign: BrandCampaign, db: Session) ->
             _enqueue_job_for_subscriber(brand, campaign, sub, smtp_srv, variant, subj, html_body, db, now)
             existing_emails.add(sub.email.lower())
             created_count += 1
+        if campaign.ab_auto_pick_winner and campaign.ab_eval_at is None:
+            campaign.ab_eval_at = now + timedelta(hours=max(1, campaign.ab_wait_hours))
     else:
         chosen_variant = campaign.ab_winner_variant if campaign.is_ab_test else ""
         if chosen_variant == "B":
@@ -766,14 +833,66 @@ def _parse_schedule_dt(value: str) -> datetime | None:
         return None
 
 
+def _evaluate_due_ab_tests(db: Session, now: datetime) -> int:
+    """Automatically select the winning A/B variant once ab_eval_at expires and queue remaining recipients."""
+    due_campaigns = (
+        db.query(BrandCampaign)
+        .filter(
+            BrandCampaign.is_ab_test.is_(True),
+            BrandCampaign.ab_auto_pick_winner.is_(True),
+            BrandCampaign.ab_winner_variant == "",
+            BrandCampaign.ab_eval_at.is_not(None),
+            BrandCampaign.ab_eval_at <= now,
+        )
+        .all()
+    )
+    resolved = 0
+    for camp in due_campaigns:
+        brand = db.query(Brand).filter(Brand.id == camp.brand_id).first()
+        if not brand:
+            continue
+        jobs = db.query(EmailSendJob).filter(EmailSendJob.campaign_id == camp.id).all()
+        score_a = 0.0
+        score_b = 0.0
+        for var in ("A", "B"):
+            vjobs = [j for j in jobs if j.variant == var]
+            denom = len(vjobs) or 1
+            if camp.ab_winner_metric == "click_rate":
+                val = sum(1 for j in vjobs if j.clicked_at is not None) / denom
+            else:
+                val = sum(1 for j in vjobs if j.opened_at is not None) / denom
+            if var == "A":
+                score_a = val
+            else:
+                score_b = val
+        winner = "B" if score_b > score_a else "A"
+        camp.ab_winner_variant = winner
+        camp.status = "sent"
+        db.flush()
+        queued = enqueue_campaign_jobs(brand, camp, db, now=now)
+        db.add(
+            ActivityLog(
+                actor_name="Delivery Worker",
+                actor_email=brand.admin_email,
+                action=f"Auto-selected A/B winner Variant {winner}",
+                target=f"{brand.brand_name}: {camp.subject}",
+                status="success",
+                details=f"Metric={camp.ab_winner_metric} (A={score_a:.2%}, B={score_b:.2%}); queued {queued} remaining.",
+                created_at=now,
+            )
+        )
+        resolved += 1
+    return resolved
+
+
 def process_pending_deliveries(
     db: Session,
     transport: SmtpTransportFn | None = None,
     batch_size: int = 50,
 ) -> dict[str, int]:
-    """Execute scheduled campaigns, advance due automations, and dispatch SMTP jobs with quotas/backoff."""
+    """Execute scheduled campaigns, evaluate A/B tests, advance automations, and dispatch SMTP jobs."""
     now = utc_now()
-    sender = transport or default_smtp_transport
+    sender = transport or (lambda srv, j: default_smtp_transport(srv, j, db=db))
 
     # 1. Start due scheduled campaigns
     scheduled_started = 0
@@ -787,21 +906,28 @@ def process_pending_deliveries(
         if sched_dt is not None and sched_dt <= now:
             brand = db.query(Brand).filter(Brand.id == camp.brand_id).first()
             if brand:
-                enqueue_campaign_jobs(brand, camp, db)
+                enqueue_campaign_jobs(brand, camp, db, now=now)
                 camp.status = "sent"
                 scheduled_started += 1
+
+    # 1b. Evaluate due A/B split test winners
+    _evaluate_due_ab_tests(db, now)
 
     # 2. Advance due automation workflows
     automations_advanced = _advance_due_automations(db, now)
 
-    # 3. Dispatch due EmailSendJob items
+    # 3. Dispatch due EmailSendJob items (prioritize transactional emails ahead of bulk campaigns)
     due_jobs = (
         db.query(EmailSendJob)
         .filter(
             EmailSendJob.status == "queued",
             EmailSendJob.next_retry_at <= now,
         )
-        .order_by(EmailSendJob.created_at.asc(), EmailSendJob.id.asc())
+        .order_by(
+            case((EmailSendJob.job_type == "transactional", 0), else_=1),
+            EmailSendJob.created_at.asc(),
+            EmailSendJob.id.asc(),
+        )
         .limit(batch_size)
         .all()
     )
@@ -883,6 +1009,14 @@ def process_pending_deliveries(
 
     for cid in touched_campaigns:
         recalculate_campaign_metrics(cid, db)
+        camp_obj = db.query(BrandCampaign).filter(BrandCampaign.id == cid).first()
+        if camp_obj:
+            dispatch_brand_webhook_event(
+                camp_obj.brand_id,
+                "campaign.sent",
+                {"campaign_id": camp_obj.id, "subject": camp_obj.subject, "status": camp_obj.status},
+                db,
+            )
 
     db.commit()
     return {

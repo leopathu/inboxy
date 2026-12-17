@@ -1,5 +1,5 @@
 import { useId, useState, type FormEvent } from 'react'
-import { AlertCircle, Command, Eye, EyeOff, Lock, LogIn } from 'lucide-react'
+import { AlertCircle, Command, Eye, EyeOff, Lock, LogIn, ShieldCheck } from 'lucide-react'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -31,16 +31,29 @@ export function LoginPage({
   const [showPassword, setShowPassword] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [mfaToken, setMfaToken] = useState<string | null>(null)
+  const [totpCode, setTotpCode] = useState('')
 
   const emailId = useId()
   const passwordId = useId()
+  const totpId = useId()
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError(null)
     setSubmitting(true)
     try {
+      if (mfaToken) {
+        const res = await adminApi.verifyLoginMfa(mfaToken, totpCode.trim())
+        onLoginSuccess(res.user)
+        return
+      }
       const res = await adminApi.login(email.trim(), password)
+      if (res.mfa_required && res.mfa_token) {
+        setMfaToken(res.mfa_token)
+        setTotpCode('')
+        return
+      }
       onLoginSuccess(res.user)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to sign in')
@@ -80,10 +93,13 @@ export function LoginPage({
         <Card>
           <form onSubmit={(e) => void handleSubmit(e)}>
             <CardHeader>
-              <h2 className="text-base font-semibold">Workspace Login</h2>
+              <h2 className="text-base font-semibold">
+                {mfaToken ? 'Two-Factor Verification' : 'Workspace Login'}
+              </h2>
               <CardDescription>
-                Enter your administrator, editor, viewer, or brand admin
-                credentials.
+                {mfaToken
+                  ? 'Enter the 6-digit code from your authenticator app.'
+                  : 'Enter your administrator, editor, viewer, or brand admin credentials.'}
               </CardDescription>
             </CardHeader>
 
@@ -95,7 +111,42 @@ export function LoginPage({
                 </Alert>
               )}
 
-              <div className="space-y-1.5">
+              {mfaToken ? (
+                <div className="space-y-2">
+                  <Label htmlFor={totpId}>6-Digit Authenticator Code</Label>
+                  <div className="relative">
+                    <Input
+                      id={totpId}
+                      required
+                      inputMode="numeric"
+                      maxLength={8}
+                      value={totpCode}
+                      onChange={(e) => setTotpCode(e.target.value)}
+                      placeholder="123456"
+                      className="pl-9 font-mono tracking-widest"
+                    />
+                    <ShieldCheck
+                      className="size-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2"
+                      aria-hidden="true"
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="link"
+                    className="px-0"
+                    onClick={() => {
+                      setMfaToken(null)
+                      setTotpCode('')
+                      setError(null)
+                    }}
+                  >
+                    Use a different account
+                  </Button>
+                </div>
+              ) : (
+                <>
+                  <div className="space-y-1.5">
                 <Label htmlFor={emailId}>Email</Label>
                 <Input
                   id={emailId}
@@ -164,6 +215,8 @@ export function LoginPage({
                   </Button>
                 </div>
               </div>
+                </>
+              )}
             </CardContent>
 
             <CardFooter className="border-t pt-4">

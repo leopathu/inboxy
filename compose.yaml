@@ -49,6 +49,7 @@ services:
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://inboxy:inboxy_dev_pass@postgres:5432/inboxy}
       INBOXY_CONFIG_FILE: ${INBOXY_CONFIG_FILE:-/app/data/inboxy.config.json}
       AUTO_SEED_DEMO: ${AUTO_SEED_DEMO:-false}
+      EMBEDDED_WORKER: ${EMBEDDED_WORKER:-true}
       SECRET_KEY: ${SECRET_KEY:-}
       SESSION_TTL_MINUTES: ${SESSION_TTL_MINUTES:-10080}
       SMTP_DELIVERY_ENABLED: ${SMTP_DELIVERY_ENABLED:-true}
@@ -74,6 +75,26 @@ services:
         condition: service_healthy
     ports:
       - "${FRONTEND_PORT:-3000}:80"
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    profiles:
+      - worker
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["python", "-m", "app.worker"]
+    environment:
+      APP_NAME: ${APP_NAME:-Inboxy Worker}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://inboxy:inboxy_dev_pass@postgres:5432/inboxy}
+      INBOXY_CONFIG_FILE: ${INBOXY_CONFIG_FILE:-/app/data/inboxy.config.json}
+      SECRET_KEY: ${SECRET_KEY:-}
+      SCHEDULER_POLL_SECONDS: ${SCHEDULER_POLL_SECONDS:-15}
+    volumes:
+      - inboxy_db:/app/data
 
 volumes:
   inboxy_db:

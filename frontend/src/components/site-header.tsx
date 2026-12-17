@@ -1,4 +1,4 @@
-import { ArrowLeft, Moon, Plus, Sun } from 'lucide-react'
+import { ArrowLeft, Bot, Moon, Plus, Sun } from 'lucide-react'
 
 import type { AdminSection, BrandSection } from '@/components/admin-sidebar'
 import { Badge } from '@/components/ui/badge'
@@ -22,6 +22,7 @@ interface SiteHeaderProps {
   themePreference: ThemePreference
   onThemeChange: (next: ThemePreference) => void
   onQuickAddUser: () => void
+  onOpenCopilot?: () => void
 }
 
 const sectionMeta: Record<AdminSection, { title: string; subtitle: string }> = {
@@ -53,6 +54,14 @@ const sectionMeta: Record<AdminSection, { title: string; subtitle: string }> = {
     title: 'SMTP Servers',
     subtitle: 'Manage Amazon SES, SendGrid, Mailgun, and custom SMTP relays',
   },
+  'ai-providers': {
+    title: 'AI Providers',
+    subtitle: 'Connect OpenAI, Claude, AWS Bedrock, Azure AI Foundry, Gemini, or custom LLMs',
+  },
+  'ai-assistant': {
+    title: 'AI Copilot',
+    subtitle: 'Chat with your AI assistant to analyze metrics and manage Inboxy',
+  },
 }
 
 const brandSectionMeta: Record<
@@ -70,6 +79,10 @@ const brandSectionMeta: Record<
   'brand-templates': {
     title: 'Templates Library',
     subtitle: 'Create, edit, and reuse saved email templates across campaigns',
+  },
+  'brand-transactional': {
+    title: 'Transactional API',
+    subtitle: 'Low-latency OTP, receipt, and password reset delivery via REST & API keys',
   },
   'brand-lists': {
     title: 'Lists',
@@ -107,6 +120,7 @@ export function SiteHeader({
   themePreference,
   onThemeChange,
   onQuickAddUser,
+  onOpenCopilot,
 }: SiteHeaderProps) {
   const current = selectedBrand
     ? brandSectionMeta[activeBrandSection]
@@ -146,6 +160,19 @@ export function SiteHeader({
               ? 'API Offline'
               : 'Connecting...'}
         </Badge>
+
+        {onOpenCopilot && (
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            onClick={onOpenCopilot}
+            title="Open AI Copilot (Ctrl/Cmd+K)"
+          >
+            <Bot className="size-4" aria-hidden="true" />
+            <span className="hidden sm:inline">AI Copilot</span>
+          </Button>
+        )}
 
         {selectedBrand ? (
           <Button

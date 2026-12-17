@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import {
   Copy,
   FileCode2,
+  LayoutGrid,
   Pencil,
   Plus,
   Search,
@@ -9,6 +10,11 @@ import {
   Trash2,
 } from 'lucide-react'
 
+import {
+  BlockEmailBuilder,
+  compileBlocksToHtml,
+  DEFAULT_EMAIL_BLOCKS,
+} from '@/components/block-email-builder'
 import {
   RichTokenEditor,
   type EditorToken,
@@ -67,6 +73,11 @@ export function BrandTemplatesSection({
   const [formName, setFormName] = useState('')
   const [formSubject, setFormSubject] = useState('')
   const [formBody, setFormBody] = useState(SAMPLE_TEMPLATE_HTML)
+  const [editorMode, setEditorMode] = useState<'richtext' | 'blocks'>('richtext')
+  const [blocksJson, setBlocksJson] = useState(() =>
+    JSON.stringify(DEFAULT_EMAIL_BLOCKS)
+  )
+  const [aiDrafting, setAiDrafting] = useState(false)
   const [saving, setSaving] = useState(false)
 
   const loadTemplates = useCallback(
@@ -96,6 +107,8 @@ export function BrandTemplatesSection({
     setFormName('')
     setFormSubject('')
     setFormBody(SAMPLE_TEMPLATE_HTML)
+    setEditorMode('richtext')
+    setBlocksJson(JSON.stringify(DEFAULT_EMAIL_BLOCKS))
     setError(null)
     setDialogOpen(true)
   }
@@ -105,8 +118,39 @@ export function BrandTemplatesSection({
     setFormName(tpl.name)
     setFormSubject(tpl.subject)
     setFormBody(tpl.body_html || SAMPLE_TEMPLATE_HTML)
+    if (tpl.blocks_json?.trim()) {
+      setEditorMode('blocks')
+      setBlocksJson(tpl.blocks_json)
+    } else {
+      setEditorMode('richtext')
+      setBlocksJson(JSON.stringify(DEFAULT_EMAIL_BLOCKS))
+    }
     setError(null)
     setDialogOpen(true)
+  }
+
+  async function handleDraftTemplateWithAi() {
+    setAiDrafting(true)
+    setError(null)
+    try {
+      const res = await adminApi.generateAiEmail({
+        brand_id: brand.id,
+        action: 'generate_template',
+        prompt: formName.trim() || formSubject.trim() || 'Reusable brand email template',
+        current_subject: formSubject,
+        current_body: formBody,
+      })
+      if (res.subject && !formSubject.trim()) setFormSubject(res.subject)
+      if (res.body_html) {
+        setEditorMode('richtext')
+        setFormBody(res.body_html)
+      }
+      setNotice(`Drafted template copy via ${res.provider_used}.`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to generate AI template.')
+    } finally {
+      setAiDrafting(false)
+    }
   }
 
   async function handleSave(event: FormEvent) {
@@ -123,6 +167,7 @@ export function BrandTemplatesSection({
           name: formName.trim(),
           subject: formSubject.trim(),
           body_html: formBody,
+          blocks_json: editorMode === 'blocks' ? blocksJson : '',
         })
         setNotice(`Updated template "${formName.trim()}".`)
       } else {
@@ -130,6 +175,7 @@ export function BrandTemplatesSection({
           name: formName.trim(),
           subject: formSubject.trim(),
           body_html: formBody,
+          blocks_json: editorMode === 'blocks' ? blocksJson : '',
         })
         setNotice(`Created template "${formName.trim()}".`)
       }
@@ -310,7 +356,7 @@ export function BrandTemplatesSection({
       )}
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="sm:max-w-2xl">
+        <DialogContent className="sm:max-w-3xl max-h-[90vh] overflow-y-auto">
           <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
             <DialogHeader>
               <DialogTitle>
@@ -318,7 +364,7 @@ export function BrandTemplatesSection({
               </DialogTitle>
               <DialogDescription>
                 Reusable templates appear automatically inside the Campaign
-                Composer template selector.
+                Composer template selector and Transactional API.
               </DialogDescription>
             </DialogHeader>
 
@@ -346,14 +392,58 @@ export function BrandTemplatesSection({
             </div>
 
             <div className="space-y-2">
-              <Label>HTML Email Body</Label>
-              <RichTokenEditor
-                id="template-library-editor"
-                value={formBody}
-                onChange={setFormBody}
-                tokens={TEMPLATE_TOKENS}
-                sampleTemplate={SAMPLE_TEMPLATE_HTML}
-              />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Label>HTML Email Body</Label>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    disabled={aiDrafting}
+                    onClick={() => void handleDraftTemplateWithAi()}
+                  >
+                    <Sparkles className="size-3" aria-hidden="true" />
+                    <span>{aiDrafting ? 'Drafting...' : 'Draft with AI'}</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant={editorMode === 'richtext' ? 'secondary' : 'outline'}
+                    onClick={() => setEditorMode('richtext')}
+                  >
+                    Rich Text
+                  </Button>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant={editorMode === 'blocks' ? 'secondary' : 'outline'}
+                    onClick={() => {
+                      setEditorMode('blocks')
+                      setFormBody(compileBlocksToHtml(JSON.parse(blocksJson)))
+                    }}
+                  >
+                    <LayoutGrid className="size-3" aria-hidden="true" />
+                    <span>Blocks</span>
+                  </Button>
+                </div>
+              </div>
+              {editorMode === 'blocks' ? (
+                <BlockEmailBuilder
+                  blocksJson={blocksJson}
+                  onChange={(nextJson, compiled) => {
+                    setBlocksJson(nextJson)
+                    setFormBody(compiled)
+                  }}
+                />
+              ) : (
+                <RichTokenEditor
+                  id="template-library-editor"
+                  value={formBody}
+                  onChange={setFormBody}
+                  tokens={TEMPLATE_TOKENS}
+                  sampleTemplate={SAMPLE_TEMPLATE_HTML}
+                />
+              )}
             </div>
 
             <DialogFooter>

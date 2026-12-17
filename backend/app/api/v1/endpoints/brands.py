@@ -1,4 +1,5 @@
 import json
+import secrets
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -19,20 +20,24 @@ from app.core.auth import (
     require_brand_viewer,
     require_global_admin,
 )
-from app.core.security import hash_password
+from app.core.security import decrypt_secret, encrypt_secret, hash_password, mask_secret
 from app.db.database import get_db
 from app.models.admin import (
     ActivityLog,
+    AiProviderConfig,
     Brand,
     BrandCampaign,
     BrandList,
+    BrandSendingDomain,
     BrandSubscriber,
     BrandTemplate,
+    BrandWebhookEndpoint,
     EmailSendJob,
     ListCustomField,
     SmtpServer,
     TrackedLink,
     User,
+    WebhookDeliveryLog,
     utc_now,
 )
 from app.schemas.admin import (
@@ -49,6 +54,8 @@ from app.schemas.admin import (
     BrandListRead,
     BrandListResponse,
     BrandRead,
+    BrandSendingDomainCreate,
+    BrandSendingDomainRead,
     BrandSubscriberCreate,
     BrandSubscriberRead,
     BrandTemplateCollectionResponse,
@@ -56,6 +63,9 @@ from app.schemas.admin import (
     BrandTemplateRead,
     BrandTemplateUpdate,
     BrandUpdate,
+    BrandWebhookCreate,
+    BrandWebhookRead,
+    BrandWebhookUpdate,
     CampaignAbPickWinnerRequest,
     CampaignAbPickWinnerResponse,
     CampaignAttachment,
@@ -69,6 +79,7 @@ from app.schemas.admin import (
     SegmentEventType,
     TrackedLinkStat,
     TrafficPoint,
+    WebhookDeliveryLogRead,
     WorkerTickResponse,
 )
 from app.services.delivery import (
@@ -76,6 +87,8 @@ from app.services.delivery import (
     enqueue_resend_unopened_jobs,
     process_pending_deliveries,
 )
+from app.services.dkim import generate_dkim_keypair
+from app.services.webhooks_outbound import dispatch_brand_webhook_event
 
 router = APIRouter(prefix="/brands", tags=["brands"])
 
@@ -112,6 +125,18 @@ def _validate_smtp_server_id(smtp_server_id: int | None, db: Session) -> int | N
             detail="Selected SMTP relay server was not found.",
         )
     return srv.id
+
+
+def _validate_ai_provider_id(ai_provider_id: int | None, db: Session) -> int | None:
+    if ai_provider_id is None:
+        return None
+    cfg = db.query(AiProviderConfig).filter(AiProviderConfig.id == ai_provider_id).first()
+    if not cfg:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Selected AI model provider was not found.",
+        )
+    return cfg.id
 
 
 @router.get("", response_model=BrandListResponse)
@@ -190,6 +215,7 @@ def create_brand(
         sending_limit=payload.sending_limit,
         reset_day_of_month=payload.reset_day_of_month,
         smtp_server_id=_validate_smtp_server_id(payload.smtp_server_id, db),
+        ai_provider_id=_validate_ai_provider_id(payload.ai_provider_id, db),
         admin_user_id=admin_user.id,
         admin_email=admin_email,
         created_at=now,
@@ -324,6 +350,11 @@ def serialize_campaign(campaign: BrandCampaign) -> BrandCampaignRead:
         ab_sample_percent=campaign.ab_sample_percent,
         ab_winner_metric=campaign.ab_winner_metric,  # type: ignore[arg-type]
         ab_winner_variant=campaign.ab_winner_variant,  # type: ignore[arg-type]
+        ab_wait_hours=campaign.ab_wait_hours,
+        ab_eval_at=campaign.ab_eval_at,
+        ab_auto_pick_winner=campaign.ab_auto_pick_winner,
+        blocks_json=campaign.blocks_json,
+        timezone_send_local=campaign.timezone_send_local,
         list_ids=list_ids,
         scheduled_at=campaign.scheduled_at,
         status=campaign.status,  # type: ignore[arg-type]
@@ -681,6 +712,7 @@ def update_brand(
     brand.sending_limit = payload.sending_limit
     brand.reset_day_of_month = payload.reset_day_of_month
     brand.smtp_server_id = _validate_smtp_server_id(payload.smtp_server_id, db)
+    brand.ai_provider_id = _validate_ai_provider_id(payload.ai_provider_id, db)
     brand.updated_at = utc_now()
 
     db.add(
@@ -750,6 +782,10 @@ def create_brand_campaign(
         ab_sample_percent=payload.ab_sample_percent,
         ab_winner_metric=payload.ab_winner_metric,
         ab_winner_variant="",
+        ab_wait_hours=payload.ab_wait_hours,
+        ab_auto_pick_winner=payload.ab_auto_pick_winner,
+        blocks_json=payload.blocks_json,
+        timezone_send_local=payload.timezone_send_local,
         list_ids_json=json.dumps(payload.list_ids),
         scheduled_at=payload.scheduled_at.strip(),
         status=payload.status,
@@ -771,6 +807,7 @@ def create_brand_campaign(
                 name=campaign.subject,
                 subject=campaign.subject,
                 body_html=campaign.body_html,
+                blocks_json=campaign.blocks_json,
                 created_at=now,
             )
         )
@@ -844,6 +881,10 @@ def update_brand_campaign(
     campaign.ab_variant_b_body_html = payload.ab_variant_b_body_html
     campaign.ab_sample_percent = payload.ab_sample_percent
     campaign.ab_winner_metric = payload.ab_winner_metric
+    campaign.ab_wait_hours = payload.ab_wait_hours
+    campaign.ab_auto_pick_winner = payload.ab_auto_pick_winner
+    campaign.blocks_json = payload.blocks_json
+    campaign.timezone_send_local = payload.timezone_send_local
     campaign.list_ids_json = json.dumps(payload.list_ids)
     campaign.scheduled_at = payload.scheduled_at.strip()
     campaign.status = payload.status
@@ -1270,6 +1311,7 @@ def create_brand_template(
         name=payload.name.strip(),
         subject=payload.subject.strip(),
         body_html=payload.body_html,
+        blocks_json=payload.blocks_json,
         created_at=now,
     )
     db.add(tpl)
@@ -1309,6 +1351,7 @@ def update_brand_template(
     tpl.name = payload.name.strip()
     tpl.subject = payload.subject.strip()
     tpl.body_html = payload.body_html
+    tpl.blocks_json = payload.blocks_json
     db.commit()
     db.refresh(tpl)
     return tpl
@@ -1716,4 +1759,295 @@ def check_brand_domain_dns(
         resolver_available=resolver_available,
         overall_status=overall,  # type: ignore[arg-type]
         records=records,
+    )
+
+
+@router.get("/{brand_id}/domains", response_model=list[BrandSendingDomainRead])
+def list_brand_sending_domains(
+    brand_id: int,
+    _: AuthPrincipal = Depends(require_brand_viewer),
+    db: Session = Depends(get_db),
+) -> list[BrandSendingDomainRead]:
+    """List managed DKIM & tracking domains for a brand."""
+    _get_brand_or_404(brand_id, db)
+    return (
+        db.query(BrandSendingDomain)
+        .filter(BrandSendingDomain.brand_id == brand_id)
+        .order_by(BrandSendingDomain.id.desc())
+        .all()
+    )
+
+
+@router.post(
+    "/{brand_id}/domains",
+    response_model=BrandSendingDomainRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def upsert_brand_sending_domain(
+    brand_id: int,
+    payload: BrandSendingDomainCreate,
+    _: AuthPrincipal = Depends(require_brand_editor),
+    db: Session = Depends(get_db),
+) -> BrandSendingDomainRead:
+    """Create or update a brand sending domain and generate a 2048-bit RSA DKIM keypair."""
+    brand = _get_brand_or_404(brand_id, db)
+    clean_domain = payload.domain.strip().lower()
+    now = utc_now()
+    rec = (
+        db.query(BrandSendingDomain)
+        .filter(BrandSendingDomain.brand_id == brand.id, func.lower(BrandSendingDomain.domain) == clean_domain)
+        .first()
+    )
+    if rec is None:
+        priv_pem, pub_pem, dns_txt = generate_dkim_keypair()
+        rec = BrandSendingDomain(
+            brand_id=brand.id,
+            domain=clean_domain,
+            dkim_selector=payload.dkim_selector.strip() or "inboxy",
+            dkim_private_key_encrypted=encrypt_secret(priv_pem),
+            dkim_public_key_pem=pub_pem,
+            dkim_dns_txt=dns_txt,
+            tracking_domain=payload.tracking_domain.strip().lower(),
+            dkim_verified=False,
+            tracking_verified=False,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(rec)
+    else:
+        rec.dkim_selector = payload.dkim_selector.strip() or rec.dkim_selector
+        rec.tracking_domain = payload.tracking_domain.strip().lower()
+        rec.updated_at = now
+
+    db.add(
+        ActivityLog(
+            actor_name=brand.from_name,
+            actor_email=brand.admin_email,
+            action="Configured brand DKIM & tracking domain",
+            target=f"{brand.brand_name}: {clean_domain}",
+            status="success",
+            details=f"Selector={rec.dkim_selector}, tracking={rec.tracking_domain or 'none'}",
+            created_at=now,
+        )
+    )
+    db.commit()
+    db.refresh(rec)
+    return rec
+
+
+@router.post("/{brand_id}/domains/{domain_id}/rotate-dkim", response_model=BrandSendingDomainRead)
+def rotate_brand_dkim_key(
+    brand_id: int,
+    domain_id: int,
+    _: AuthPrincipal = Depends(require_brand_editor),
+    db: Session = Depends(get_db),
+) -> BrandSendingDomainRead:
+    """Rotate the 2048-bit RSA DKIM signing keypair for a brand sending domain."""
+    brand = _get_brand_or_404(brand_id, db)
+    rec = (
+        db.query(BrandSendingDomain)
+        .filter(BrandSendingDomain.id == domain_id, BrandSendingDomain.brand_id == brand.id)
+        .first()
+    )
+    if not rec:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sending domain not found.")
+    priv_pem, pub_pem, dns_txt = generate_dkim_keypair()
+    rec.dkim_private_key_encrypted = encrypt_secret(priv_pem)
+    rec.dkim_public_key_pem = pub_pem
+    rec.dkim_dns_txt = dns_txt
+    rec.dkim_verified = False
+    rec.updated_at = utc_now()
+    db.commit()
+    db.refresh(rec)
+    return rec
+
+
+@router.delete("/{brand_id}/domains/{domain_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_brand_sending_domain(
+    brand_id: int,
+    domain_id: int,
+    _: AuthPrincipal = Depends(require_brand_editor),
+    db: Session = Depends(get_db),
+) -> None:
+    """Delete a managed sending domain."""
+    _get_brand_or_404(brand_id, db)
+    rec = (
+        db.query(BrandSendingDomain)
+        .filter(BrandSendingDomain.id == domain_id, BrandSendingDomain.brand_id == brand_id)
+        .first()
+    )
+    if not rec:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sending domain not found.")
+    db.delete(rec)
+    db.commit()
+
+
+def _serialize_webhook_endpoint(ep: BrandWebhookEndpoint) -> BrandWebhookRead:
+    try:
+        events = json.loads(ep.events_json or "[]")
+        if not isinstance(events, list):
+            events = []
+    except json.JSONDecodeError:
+        events = []
+    plain_secret = decrypt_secret(ep.signing_secret_encrypted)
+    return BrandWebhookRead(
+        id=ep.id,
+        brand_id=ep.brand_id,
+        url=ep.url,
+        description=ep.description,
+        events=[str(e) for e in events],
+        signing_secret_masked=mask_secret(plain_secret),
+        is_active=ep.is_active,
+        created_at=ep.created_at,
+        updated_at=ep.updated_at,
+    )
+
+
+@router.get("/{brand_id}/webhooks", response_model=list[BrandWebhookRead])
+def list_brand_webhooks(
+    brand_id: int,
+    _: AuthPrincipal = Depends(require_brand_viewer),
+    db: Session = Depends(get_db),
+) -> list[BrandWebhookRead]:
+    """List outbound webhook subscriptions configured for a brand."""
+    _get_brand_or_404(brand_id, db)
+    eps = (
+        db.query(BrandWebhookEndpoint)
+        .filter(BrandWebhookEndpoint.brand_id == brand_id)
+        .order_by(BrandWebhookEndpoint.id.desc())
+        .all()
+    )
+    return [_serialize_webhook_endpoint(ep) for ep in eps]
+
+
+@router.post(
+    "/{brand_id}/webhooks",
+    response_model=BrandWebhookRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_brand_webhook(
+    brand_id: int,
+    payload: BrandWebhookCreate,
+    _: AuthPrincipal = Depends(require_brand_editor),
+    db: Session = Depends(get_db),
+) -> BrandWebhookRead:
+    """Create an outbound webhook endpoint with auto-generated HMAC signing secret."""
+    brand = _get_brand_or_404(brand_id, db)
+    now = utc_now()
+    signing_secret = f"whsec_{secrets.token_urlsafe(24)}"
+    ep = BrandWebhookEndpoint(
+        brand_id=brand.id,
+        url=payload.url.strip(),
+        description=payload.description.strip(),
+        signing_secret_encrypted=encrypt_secret(signing_secret),
+        events_json=json.dumps(payload.events or ["*"]),
+        is_active=payload.is_active,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(ep)
+    db.add(
+        ActivityLog(
+            actor_name=brand.from_name,
+            actor_email=brand.admin_email,
+            action="Added outbound webhook",
+            target=f"{brand.brand_name}: {ep.url}",
+            status="success",
+            details=f"Events={','.join(payload.events or ['*'])}",
+            created_at=now,
+        )
+    )
+    db.commit()
+    db.refresh(ep)
+    return _serialize_webhook_endpoint(ep)
+
+
+@router.patch("/{brand_id}/webhooks/{webhook_id}", response_model=BrandWebhookRead)
+def update_brand_webhook(
+    brand_id: int,
+    webhook_id: int,
+    payload: BrandWebhookUpdate,
+    _: AuthPrincipal = Depends(require_brand_editor),
+    db: Session = Depends(get_db),
+) -> BrandWebhookRead:
+    """Update an outbound webhook subscription."""
+    _get_brand_or_404(brand_id, db)
+    ep = (
+        db.query(BrandWebhookEndpoint)
+        .filter(BrandWebhookEndpoint.id == webhook_id, BrandWebhookEndpoint.brand_id == brand_id)
+        .first()
+    )
+    if not ep:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Webhook endpoint not found.")
+    ep.url = payload.url.strip()
+    ep.description = payload.description.strip()
+    ep.events_json = json.dumps(payload.events or ["*"])
+    ep.is_active = payload.is_active
+    ep.updated_at = utc_now()
+    db.commit()
+    db.refresh(ep)
+    return _serialize_webhook_endpoint(ep)
+
+
+@router.delete("/{brand_id}/webhooks/{webhook_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_brand_webhook(
+    brand_id: int,
+    webhook_id: int,
+    _: AuthPrincipal = Depends(require_brand_editor),
+    db: Session = Depends(get_db),
+) -> None:
+    """Delete an outbound webhook endpoint."""
+    _get_brand_or_404(brand_id, db)
+    ep = (
+        db.query(BrandWebhookEndpoint)
+        .filter(BrandWebhookEndpoint.id == webhook_id, BrandWebhookEndpoint.brand_id == brand_id)
+        .first()
+    )
+    if not ep:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Webhook endpoint not found.")
+    db.delete(ep)
+    db.commit()
+
+
+@router.post("/{brand_id}/webhooks/{webhook_id}/test")
+def test_brand_webhook(
+    brand_id: int,
+    webhook_id: int,
+    _: AuthPrincipal = Depends(require_brand_editor),
+    db: Session = Depends(get_db),
+) -> dict[str, int | str]:
+    """Send a signed synthetic ping event to verify an outbound webhook endpoint."""
+    _get_brand_or_404(brand_id, db)
+    ep = (
+        db.query(BrandWebhookEndpoint)
+        .filter(BrandWebhookEndpoint.id == webhook_id, BrandWebhookEndpoint.brand_id == brand_id)
+        .first()
+    )
+    if not ep:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Webhook endpoint not found.")
+    delivered = dispatch_brand_webhook_event(
+        brand_id,
+        "webhook.test",
+        {"message": "Inboxy webhook ping test", "endpoint_id": ep.id},
+        db,
+    )
+    db.commit()
+    return {"delivered": delivered, "endpoint_id": ep.id}
+
+
+@router.get("/{brand_id}/webhooks/logs", response_model=list[WebhookDeliveryLogRead])
+def list_brand_webhook_logs(
+    brand_id: int,
+    limit: int = Query(default=40, ge=1, le=200),
+    _: AuthPrincipal = Depends(require_brand_viewer),
+    db: Session = Depends(get_db),
+) -> list[WebhookDeliveryLogRead]:
+    """List recent outbound webhook delivery attempts."""
+    _get_brand_or_404(brand_id, db)
+    return (
+        db.query(WebhookDeliveryLog)
+        .filter(WebhookDeliveryLog.brand_id == brand_id)
+        .order_by(WebhookDeliveryLog.id.desc())
+        .limit(limit)
+        .all()
     )

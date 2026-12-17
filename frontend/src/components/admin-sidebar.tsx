@@ -3,6 +3,7 @@ import {
   Activity,
   ArrowLeft,
   Ban,
+  Bot,
   Building2,
   ChevronsUpDown,
   Command,
@@ -15,15 +16,18 @@ import {
   Settings,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   UserCheck,
   Users,
   Workflow,
+  Zap,
 } from 'lucide-react'
 
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -68,6 +72,7 @@ const globalNavItems: Array<{
 }> = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'brands', label: 'Brands', icon: Building2 },
+  { id: 'ai-assistant', label: 'AI Copilot', icon: Bot },
   { id: 'users', label: 'Users', icon: Users },
   { id: 'activity', label: 'Activity Logs', icon: Activity },
   { id: 'settings', label: 'Settings', icon: Settings },
@@ -81,6 +86,7 @@ const brandNavItems: Array<{
   { id: 'brand-overview', label: 'Brand Overview', icon: LayoutDashboard },
   { id: 'brand-campaigns', label: 'Campaigns', icon: Mail },
   { id: 'brand-templates', label: 'Templates', icon: FileCode2 },
+  { id: 'brand-transactional', label: 'Transactional API', icon: Zap },
   { id: 'brand-lists', label: 'Lists', icon: ListChecks },
   { id: 'brand-subscribers', label: 'Subscribers', icon: UserCheck },
   { id: 'brand-automations', label: 'Automations', icon: Workflow },
@@ -404,6 +410,31 @@ export function AdminSidebar({
                     </SidebarMenuItem>
                     <SidebarMenuItem>
                       <SidebarMenuButton
+                        isActive={activeSection === 'ai-providers'}
+                        aria-current={
+                          activeSection === 'ai-providers' ? 'page' : undefined
+                        }
+                        tooltip="AI Providers"
+                        render={
+                          <a
+                            href={buildPath({
+                              kind: 'global',
+                              section: 'ai-providers',
+                            })}
+                            onClick={(e) =>
+                              handleSpaAnchorClick(e, () =>
+                                onNavigate('ai-providers')
+                              )
+                            }
+                          />
+                        }
+                      >
+                        <Sparkles aria-hidden="true" />
+                        <span>AI Providers</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                    <SidebarMenuItem>
+                      <SidebarMenuButton
                         tooltip={
                           apiOnline === true
                             ? 'FastAPI connected'
@@ -483,9 +514,11 @@ export function AdminSidebar({
               <DropdownMenuContent side="top" align="end" className="min-w-56">
                 {selectedBrand ? (
                   <>
-                    <DropdownMenuLabel>
-                      Brand: {selectedBrand.brand_name} ({currentUser?.role ?? 'admin'})
-                    </DropdownMenuLabel>
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel>
+                        Brand: {selectedBrand.brand_name} ({currentUser?.role ?? 'admin'})
+                      </DropdownMenuLabel>
+                    </DropdownMenuGroup>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
                       onClick={() => onNavigateBrand('brand-settings')}
@@ -505,9 +538,11 @@ export function AdminSidebar({
                   </>
                 ) : (
                   <>
-                    <DropdownMenuLabel className="capitalize">
-                      Signed in ({currentUser?.role ?? 'user'})
-                    </DropdownMenuLabel>
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel className="capitalize">
+                        Signed in ({currentUser?.role ?? 'user'})
+                      </DropdownMenuLabel>
+                    </DropdownMenuGroup>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem onClick={() => onNavigate('brands')}>
                       Manage Brands

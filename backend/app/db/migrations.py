@@ -14,7 +14,7 @@ from app.core.templates import (
     DEFAULT_THANK_YOU_SUBJECT,
 )
 
-LATEST_REVISION = "0003_installer_app_branding"
+LATEST_REVISION = "0004_v1_2_features"
 
 
 def _add_column_if_missing(
@@ -387,6 +387,80 @@ def _apply_0003_installer_app_branding(engine: Engine) -> None:
                     conn.execute(text("UPDATE workspace_settings SET is_installed = TRUE WHERE id = 1"))
 
 
+def _apply_0004_v1_2_features(engine: Engine) -> None:
+    """Add v1.2.0 columns (AI provider link, TOTP MFA, Block builder, Auto A/B, Transactional job types)."""
+    columns: list[tuple[str, str, str, str | None]] = [
+        (
+            "users",
+            "totp_secret",
+            "ALTER TABLE users ADD COLUMN totp_secret VARCHAR(128) NOT NULL DEFAULT ''",
+            None,
+        ),
+        (
+            "users",
+            "totp_enabled",
+            "ALTER TABLE users ADD COLUMN totp_enabled BOOLEAN NOT NULL DEFAULT 0",
+            "ALTER TABLE users ADD COLUMN totp_enabled BOOLEAN NOT NULL DEFAULT FALSE",
+        ),
+        (
+            "brands",
+            "ai_provider_id",
+            "ALTER TABLE brands ADD COLUMN ai_provider_id INTEGER REFERENCES ai_providers(id) ON DELETE SET NULL",
+            None,
+        ),
+        (
+            "brand_campaigns",
+            "ab_wait_hours",
+            "ALTER TABLE brand_campaigns ADD COLUMN ab_wait_hours INTEGER NOT NULL DEFAULT 4",
+            None,
+        ),
+        (
+            "brand_campaigns",
+            "ab_eval_at",
+            "ALTER TABLE brand_campaigns ADD COLUMN ab_eval_at DATETIME",
+            "ALTER TABLE brand_campaigns ADD COLUMN ab_eval_at TIMESTAMP WITH TIME ZONE",
+        ),
+        (
+            "brand_campaigns",
+            "ab_auto_pick_winner",
+            "ALTER TABLE brand_campaigns ADD COLUMN ab_auto_pick_winner BOOLEAN NOT NULL DEFAULT 0",
+            "ALTER TABLE brand_campaigns ADD COLUMN ab_auto_pick_winner BOOLEAN NOT NULL DEFAULT FALSE",
+        ),
+        (
+            "brand_campaigns",
+            "blocks_json",
+            "ALTER TABLE brand_campaigns ADD COLUMN blocks_json TEXT NOT NULL DEFAULT '[]'",
+            None,
+        ),
+        (
+            "brand_campaigns",
+            "timezone_send_local",
+            "ALTER TABLE brand_campaigns ADD COLUMN timezone_send_local BOOLEAN NOT NULL DEFAULT 0",
+            "ALTER TABLE brand_campaigns ADD COLUMN timezone_send_local BOOLEAN NOT NULL DEFAULT FALSE",
+        ),
+        (
+            "brand_templates",
+            "blocks_json",
+            "ALTER TABLE brand_templates ADD COLUMN blocks_json TEXT NOT NULL DEFAULT '[]'",
+            None,
+        ),
+        (
+            "email_send_jobs",
+            "job_type",
+            "ALTER TABLE email_send_jobs ADD COLUMN job_type VARCHAR(24) NOT NULL DEFAULT 'campaign'",
+            None,
+        ),
+        (
+            "email_send_jobs",
+            "idempotency_key",
+            "ALTER TABLE email_send_jobs ADD COLUMN idempotency_key VARCHAR(128) NOT NULL DEFAULT ''",
+            None,
+        ),
+    ]
+    for table_name, column_name, sqlite_ddl, postgres_ddl in columns:
+        _add_column_if_missing(engine, table_name, column_name, sqlite_ddl, postgres_ddl)
+
+
 def run_migrations(engine: Engine) -> list[str]:
     """Run any unapplied schema revisions idempotently and return newly applied version IDs."""
     applied = _applied_versions(engine)
@@ -396,6 +470,7 @@ def run_migrations(engine: Engine) -> list[str]:
         ("0001_initial_schema", "Baseline Inboxy schema & legacy column backfill", _apply_0001_legacy_columns),
         ("0002_section3_enhancements", "Brand SMTP mapping and A/B split testing columns", _apply_0002_section3_enhancements),
         ("0003_installer_app_branding", "Installer status and custom app logo columns", _apply_0003_installer_app_branding),
+        ("0004_v1_2_features", "AI providers, copilot, DKIM/webhooks, block builder, auto A/B & MFA", _apply_0004_v1_2_features),
     ]
     for version, description, fn in steps:
         if version not in applied:

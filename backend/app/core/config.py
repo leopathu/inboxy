@@ -12,13 +12,14 @@ class Settings(BaseSettings):
     """Application settings loaded from environment variables, runtime config file, or defaults."""
 
     app_name: str = "Inboxy Admin API"
-    app_version: str = "1.0.0"
+    app_version: str = "1.2.0"
     api_v1_prefix: str = "/api/v1"
     database_url: str = "sqlite:///./inboxy_admin.db"
     secret_key: str = "inboxy-dev-secret-key-change-in-production"
     access_token_ttl_minutes: int = 720
     session_cookie_name: str = "inboxy_session"
     smtp_delivery_enabled: bool = True
+    embedded_worker: bool = True
     scheduler_poll_seconds: int = 30
     webhook_secret: str = ""
     auto_seed_demo: bool = False

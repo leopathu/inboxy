@@ -5,9 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
+from app.api.v1.endpoints.blocklist import find_blocklist_match
 from app.core.auth import AuthPrincipal, require_brand_editor, require_brand_viewer
 from app.db.database import get_db
-from app.models.admin import ActivityLog, Brand, BrandAutomation, BrandList, utc_now
+from app.models.admin import ActivityLog, Brand, BrandAutomation, BrandList, BrandSubscriber, utc_now
 from app.schemas.admin import (
     AutomationEdge,
     AutomationFlowGraph,
@@ -21,13 +22,17 @@ from app.schemas.admin import (
     BrandAutomationCreate,
     BrandAutomationRead,
     BrandAutomationUpdate,
+    BrandEventTriggerRequest,
+    BrandEventTriggerResponse,
 )
+from app.services.delivery import enroll_subscriber_in_automations
 
 router = APIRouter(
     prefix="/brands/{brand_id}/automations",
     tags=["automations"],
     dependencies=[Depends(require_brand_viewer)],
 )
+events_router = APIRouter(prefix="/brands/{brand_id}/events", tags=["automations"])
 
 
 def _get_brand_or_404(brand_id: int, db: Session) -> Brand:
@@ -484,4 +489,69 @@ def simulate_brand_automation(
         steps=steps,
         visited_node_ids=visited,
         total_delay_hours=round(total_delay_hours, 2),
+    )
+
+
+@events_router.post("", response_model=BrandEventTriggerResponse)
+def ingest_brand_api_event(
+    brand_id: int,
+    payload: BrandEventTriggerRequest,
+    _: AuthPrincipal = Depends(require_brand_editor),
+    db: Session = Depends(get_db),
+) -> BrandEventTriggerResponse:
+    """Ingest an external custom event (`api_event`) and enroll the contact in matching active automations."""
+    brand = _get_brand_or_404(brand_id, db)
+    email = str(payload.email).strip().lower()
+    if find_blocklist_match(brand.id, email, db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Contact is suppressed on brand blocklist.")
+
+    now = utc_now()
+    sub = (
+        db.query(BrandSubscriber)
+        .filter(BrandSubscriber.brand_id == brand.id, func.lower(BrandSubscriber.email) == email)
+        .first()
+    )
+    merged_cf: dict[str, str] = {str(k): str(v) for k, v in payload.custom_fields.items()}
+    merged_cf["last_api_event"] = payload.event_name.strip()
+
+    if sub is None:
+        sub = BrandSubscriber(
+            brand_id=brand.id,
+            name=payload.name.strip() or email.split("@")[0],
+            email=email,
+            list_name="API Events",
+            status="active",
+            custom_fields_json=json.dumps(merged_cf),
+            subscribed_at=now,
+        )
+        db.add(sub)
+        db.flush()
+    else:
+        try:
+            existing_cf = json.loads(sub.custom_fields_json or "{}")
+            if not isinstance(existing_cf, dict):
+                existing_cf = {}
+        except json.JSONDecodeError:
+            existing_cf = {}
+        existing_cf.update(merged_cf)
+        sub.custom_fields_json = json.dumps(existing_cf)
+        db.flush()
+
+    enrolled = enroll_subscriber_in_automations(brand.id, sub.list_id, "api_event", sub, db)
+    db.add(
+        ActivityLog(
+            actor_name=brand.from_name,
+            actor_email=brand.admin_email,
+            action=f"Ingested API event ({payload.event_name.strip()})",
+            target=f"{brand.brand_name}: {email}",
+            status="success",
+            details=f"Enrolled into {enrolled} automation(s).",
+            created_at=now,
+        )
+    )
+    db.commit()
+    return BrandEventTriggerResponse(
+        event_name=payload.event_name.strip(),
+        subscriber_email=email,
+        enrolled_automations=enrolled,
     )

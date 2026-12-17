@@ -20,6 +20,7 @@ import {
   Plus,
   Search,
   Settings,
+  ShieldAlert,
   Trash2,
   UserMinus,
   UserPlus,
@@ -247,6 +248,32 @@ export function ListDetailPage({
     setCsvText('')
     setAddSubError(null)
     setAddSubOpen(true)
+  }
+
+  async function handleGdprExport(subscriberId: number, subscriberEmail: string) {
+    try {
+      const data = await adminApi.exportSubscriberGdpr(brandId, listId, subscriberId)
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `gdpr-export-${subscriberEmail.replace(/[^a-z0-9]/gi, '_')}.json`
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to export subscriber GDPR JSON')
+    }
+  }
+
+  async function handleGdprErase(subscriberId: number, subscriberEmail: string) {
+    try {
+      await adminApi.eraseSubscriberGdpr(brandId, listId, subscriberId)
+      await loadDetail()
+      onDataChanged()
+      setError(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : `Unable to erase ${subscriberEmail}`)
+    }
   }
 
   function handleCsvFileUpload(event: ChangeEvent<HTMLInputElement>) {
@@ -896,6 +923,9 @@ export function ListDetailPage({
                           </TableHead>
                         ))}
                         <TableHead scope="col">Subscribed</TableHead>
+                        <TableHead scope="col" className="text-right">
+                          Privacy (GDPR)
+                        </TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -947,6 +977,28 @@ export function ListDetailPage({
                             className="text-xs text-muted-foreground tabular-nums"
                           >
                             {new Date(sub.subscribed_at).toLocaleDateString()}
+                          </TableCell>
+                          <TableCell data-label="Privacy (GDPR)" className="text-right">
+                            <div className="flex justify-end gap-1">
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="ghost"
+                                title="Export subscriber GDPR JSON"
+                                onClick={() => void handleGdprExport(sub.id, sub.email)}
+                              >
+                                <Download className="size-3.5" aria-hidden="true" />
+                              </Button>
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="ghost"
+                                title="Erase subscriber PII (GDPR Right-to-Erasure)"
+                                onClick={() => void handleGdprErase(sub.id, sub.email)}
+                              >
+                                <ShieldAlert className="size-3.5 text-destructive" aria-hidden="true" />
+                              </Button>
+                            </div>
                           </TableCell>
                         </TableRow>
                       ))}

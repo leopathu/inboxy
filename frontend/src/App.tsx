@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import { AdminSidebar } from '@/components/admin-sidebar'
+import { AiCopilotDrawer } from '@/components/ai-copilot-drawer'
 import { SiteHeader } from '@/components/site-header'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
@@ -31,6 +32,8 @@ import {
   type ThemePreference,
 } from '@/lib/theme'
 import { ActivityPage } from '@/pages/activity-page'
+import { AiAssistantPage } from '@/pages/ai-assistant-page'
+import { AiProvidersPage } from '@/pages/ai-providers-page'
 import { AutomationBuilderPage } from '@/pages/automation-builder-page'
 import { BrandDashboardPage } from '@/pages/brand-dashboard-page'
 import { BrandsPage } from '@/pages/brands-page'
@@ -55,12 +58,15 @@ const pageTitles: Record<AdminSection, string> = {
   settings: 'Settings',
   'system-settings': 'System Settings',
   'smtp-servers': 'SMTP Servers',
+  'ai-providers': 'AI Providers',
+  'ai-assistant': 'AI Copilot',
 }
 
 const brandPageTitles: Record<BrandSection, string> = {
   'brand-overview': 'Brand Overview',
   'brand-campaigns': 'Campaigns',
   'brand-templates': 'Templates Library',
+  'brand-transactional': 'Transactional API',
   'brand-lists': 'Lists',
   'brand-subscribers': 'Subscribers',
   'brand-automations': 'Automations',
@@ -93,6 +99,8 @@ export function App() {
   const [settingsLoading, setSettingsLoading] = useState(true)
 
   const [createUserSignal, setCreateUserSignal] = useState(0)
+  const [copilotOpen, setCopilotOpen] = useState(false)
+  const [availableBrands, setAvailableBrands] = useState<Brand[]>([])
 
   const navigate = useCallback((next: AppRoute, replace = false) => {
     const nextPath = buildPath(next)
@@ -240,14 +248,16 @@ export function App() {
     setSettingsLoading(true)
     setOverviewError(null)
     try {
-      const [healthRes, overviewRes, settingsRes] = await Promise.all([
+      const [healthRes, overviewRes, settingsRes, brandsRes] = await Promise.all([
         adminApi.getHealth(),
         adminApi.getOverview(),
         adminApi.getSettings(),
+        adminApi.listBrands().catch(() => ({ items: [], total: 0 })),
       ])
       setApiOnline(healthRes.status === 'ok')
       setOverview(overviewRes)
       setSettings(settingsRes)
+      setAvailableBrands(brandsRes.items)
     } catch (err) {
       setApiOnline(false)
       setOverviewError(
@@ -266,6 +276,17 @@ export function App() {
       void refreshBootstrapData()
     }
   }, [currentUser, refreshBootstrapData])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setCopilotOpen((prev) => !prev)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   useEffect(() => {
     if (route.kind === 'public-subscribe') {
@@ -522,6 +543,7 @@ export function App() {
             themePreference={themePreference}
             onThemeChange={setThemePreference}
             onQuickAddUser={handleQuickAddUser}
+            onOpenCopilot={() => setCopilotOpen(true)}
           />
 
           <main id="main-content" tabIndex={-1} className="flex-1 p-4 md:p-6">
@@ -708,11 +730,33 @@ export function App() {
                     onDataChanged={() => void refreshBootstrapData()}
                   />
                 )}
+
+                {activeSection === 'ai-providers' && (
+                  <AiProvidersPage
+                    onDataChanged={() => void refreshBootstrapData()}
+                  />
+                )}
+
+                {activeSection === 'ai-assistant' && (
+                  <AiAssistantPage
+                    selectedBrand={brandInContext}
+                    availableBrands={availableBrands}
+                    onDataChanged={() => void refreshBootstrapData()}
+                  />
+                )}
               </>
             )}
           </main>
         </SidebarInset>
       </SidebarProvider>
+
+      <AiCopilotDrawer
+        open={copilotOpen}
+        onOpenChange={setCopilotOpen}
+        selectedBrand={brandInContext}
+        availableBrands={availableBrands}
+        onDataChanged={() => void refreshBootstrapData()}
+      />
     </TooltipProvider>
   )
 }

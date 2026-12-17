@@ -66,6 +66,7 @@ import {
 } from '@/components/ui/table'
 import {
   adminApi,
+  type AiProvider,
   type Brand,
   type BrandCreatePayload,
   type SmtpServer,
@@ -86,6 +87,7 @@ const INITIAL_FORM: BrandCreatePayload = {
   sending_limit: null,
   reset_day_of_month: 1,
   smtp_server_id: null,
+  ai_provider_id: null,
   admin_email: '',
   admin_password: '',
 }
@@ -123,6 +125,7 @@ export function BrandsPage({ onSelectBrand, onDataChanged }: BrandsPageProps) {
   const [deleteTarget, setDeleteTarget] = useState<Brand | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [smtpServers, setSmtpServers] = useState<SmtpServer[]>([])
+  const [aiProviders, setAiProviders] = useState<AiProvider[]>([])
 
   const searchId = useId()
   const brandNameId = useId()
@@ -153,17 +156,23 @@ export function BrandsPage({ onSelectBrand, onDataChanged }: BrandsPageProps) {
     let ignore = false
     const timer = setTimeout(async () => {
       try {
-        const [res, smtpRes] = await Promise.all([
+        const [res, smtpRes, aiRes] = await Promise.all([
           adminApi.listBrands({ search }),
           adminApi.listSmtpServers().catch(() => ({
             items: [] as SmtpServer[],
             total: 0,
             default_server_id: null,
           })),
+          adminApi.listAiProviders().catch(() => ({
+            items: [] as AiProvider[],
+            total: 0,
+            default_provider_id: null,
+          })),
         ])
         if (!ignore) {
           setBrands(res.items)
           setSmtpServers(smtpRes.items)
+          setAiProviders(aiRes.items)
           setError(null)
         }
       } catch (err) {
@@ -744,6 +753,38 @@ export function BrandsPage({ onSelectBrand, onDataChanged }: BrandsPageProps) {
                   {smtpServers.map((srv) => (
                     <SelectItem key={srv.id} value={String(srv.id)}>
                       {srv.name} ({srv.host})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="create-brand-ai">Preferred AI Model</Label>
+              <Select
+                value={
+                  formState.ai_provider_id
+                    ? String(formState.ai_provider_id)
+                    : 'default'
+                }
+                onValueChange={(value) => {
+                  if (!value) return
+                  setFormState((prev) => ({
+                    ...prev,
+                    ai_provider_id: value === 'default' ? null : Number(value),
+                  }))
+                }}
+              >
+                <SelectTrigger id="create-brand-ai" className="w-full">
+                  <SelectValue placeholder="Use System Default AI Model" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="default">
+                    Use System Default AI Model
+                  </SelectItem>
+                  {aiProviders.map((prov) => (
+                    <SelectItem key={prov.id} value={String(prov.id)}>
+                      {prov.name} ({prov.model_id})
                     </SelectItem>
                   ))}
                 </SelectContent>

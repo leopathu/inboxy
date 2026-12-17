@@ -156,6 +156,7 @@ class BrandBase(BaseModel):
     sending_limit: int | None = Field(default=None, ge=1, le=100_000_000)
     reset_day_of_month: int | None = Field(default=None, ge=1, le=31)
     smtp_server_id: int | None = None
+    ai_provider_id: int | None = None
 
     @model_validator(mode="after")
     def validate_sending_limits(self) -> "BrandBase":
@@ -190,6 +191,7 @@ class BrandRead(BaseModel):
     sending_limit: int | None
     reset_day_of_month: int | None
     smtp_server_id: int | None = None
+    ai_provider_id: int | None = None
     admin_user_id: int
     admin_email: EmailStr
     created_at: datetime
@@ -231,6 +233,10 @@ class BrandCampaignCreate(BaseModel):
     ab_variant_b_body_html: str = Field(default="", max_length=200000)
     ab_sample_percent: int = Field(default=20, ge=5, le=100)
     ab_winner_metric: AbWinnerMetric = "open_rate"
+    ab_wait_hours: int = Field(default=4, ge=1, le=168)
+    ab_auto_pick_winner: bool = False
+    blocks_json: str = Field(default="[]", max_length=250000)
+    timezone_send_local: bool = False
     list_ids: list[int] = Field(default_factory=list)
     scheduled_at: str = Field(default="", max_length=64)
     status: CampaignStatus = "draft"
@@ -272,6 +278,11 @@ class BrandCampaignRead(BaseModel):
     ab_sample_percent: int = 20
     ab_winner_metric: AbWinnerMetric = "open_rate"
     ab_winner_variant: AbWinnerVariant = ""
+    ab_wait_hours: int = 4
+    ab_eval_at: datetime | None = None
+    ab_auto_pick_winner: bool = False
+    blocks_json: str = "[]"
+    timezone_send_local: bool = False
     list_ids: list[int] = Field(default_factory=list)
     scheduled_at: str = ""
     status: CampaignStatus
@@ -740,12 +751,30 @@ class AuthUserRead(BaseModel):
     name: str
     role: UserRole
     assigned_brand_id: int | None = None
+    totp_enabled: bool = False
 
 
 class LoginResponse(BaseModel):
-    access_token: str
+    access_token: str = ""
     token_type: Literal["bearer"] = "bearer"
-    user: AuthUserRead
+    user: AuthUserRead | None = None
+    mfa_required: bool = False
+    mfa_token: str = ""
+
+
+class LoginMfaVerifyRequest(BaseModel):
+    mfa_token: str = Field(..., min_length=8)
+    code: str = Field(..., min_length=6, max_length=12)
+
+
+class MfaSetupResponse(BaseModel):
+    secret: str
+    otpauth_uri: str
+    enabled: bool
+
+
+class MfaCodeRequest(BaseModel):
+    code: str = Field(..., min_length=6, max_length=12)
 
 
 class WorkerTickResponse(BaseModel):
@@ -770,12 +799,14 @@ class BrandTemplateCreate(BaseModel):
     name: str = Field(..., min_length=2, max_length=200)
     subject: str = Field(..., min_length=2, max_length=200)
     body_html: str = Field(default="", max_length=200000)
+    blocks_json: str = Field(default="[]", max_length=250000)
 
 
 class BrandTemplateUpdate(BaseModel):
     name: str = Field(..., min_length=2, max_length=200)
     subject: str = Field(..., min_length=2, max_length=200)
     body_html: str = Field(default="", max_length=200000)
+    blocks_json: str = Field(default="[]", max_length=250000)
 
 
 class BrandTemplateRead(BaseModel):
@@ -784,6 +815,7 @@ class BrandTemplateRead(BaseModel):
     name: str
     subject: str
     body_html: str
+    blocks_json: str = "[]"
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -939,3 +971,221 @@ class InstallCompleteResponse(BaseModel):
     access_token: str
     token_type: Literal["bearer"] = "bearer"
     user: AuthUserRead
+
+
+AiProviderType = Literal["openai", "anthropic", "aws_bedrock", "azure_foundry", "gemini", "custom"]
+
+
+class AiProviderBase(BaseModel):
+    name: str = Field(..., min_length=2, max_length=120)
+    provider: AiProviderType = "openai"
+    model_id: str = Field(..., min_length=2, max_length=160)
+    base_url: str = Field(default="", max_length=500)
+    region: str = Field(default="", max_length=64)
+    deployment_name: str = Field(default="", max_length=160)
+    api_version: str = Field(default="", max_length=64)
+    access_key_id: str = Field(default="", max_length=255)
+    temperature: float = Field(default=0.4, ge=0.0, le=2.0)
+    max_tokens: int = Field(default=1200, ge=64, le=16384)
+    is_default: bool = False
+    is_active: bool = True
+
+
+class AiProviderCreate(AiProviderBase):
+    api_key: str = Field(default="", max_length=512)
+    extra_secret: str = Field(default="", max_length=512)
+
+
+class AiProviderUpdate(AiProviderBase):
+    api_key: str | None = Field(default=None, max_length=512)
+    extra_secret: str | None = Field(default=None, max_length=512)
+
+
+class AiProviderRead(AiProviderBase):
+    id: int
+    has_api_key: bool
+    api_key_masked: str
+    has_extra_secret: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class AiProviderCollectionResponse(BaseModel):
+    items: list[AiProviderRead]
+    total: int
+    default_provider_id: int | None
+
+
+class AiProviderTestResponse(BaseModel):
+    ok: bool
+    provider_id: int
+    provider: AiProviderType
+    model_id: str
+    message: str
+
+
+class AiChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=8000)
+    conversation_id: int | None = None
+    brand_id: int | None = None
+    auto_approve: bool = False
+
+
+class AiMessageRead(BaseModel):
+    id: int
+    conversation_id: int
+    role: str
+    content: str
+    tool_calls: list[dict[str, Any]] = Field(default_factory=list)
+    pending_action: dict[str, Any] | None = None
+    action_status: str = ""
+    created_at: datetime
+
+
+class AiConversationRead(BaseModel):
+    id: int
+    title: str
+    brand_id: int | None
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class AiConversationDetailResponse(BaseModel):
+    conversation: AiConversationRead
+    messages: list[AiMessageRead]
+
+
+class AiChatResponse(BaseModel):
+    conversation: AiConversationRead
+    user_message: AiMessageRead
+    assistant_message: AiMessageRead
+
+
+class AiGenerateEmailRequest(BaseModel):
+    brand_id: int
+    action: Literal["draft_campaign", "suggest_ab_subjects", "rewrite_tone", "generate_template"] = "draft_campaign"
+    prompt: str = Field(default="", max_length=2000)
+    current_subject: str = Field(default="", max_length=200)
+    current_body: str = Field(default="", max_length=50000)
+
+
+class AiGenerateEmailResponse(BaseModel):
+    subject: str
+    ab_variant_b_subject: str = ""
+    body_html: str
+    suggestions: list[str] = Field(default_factory=list)
+    provider_used: str
+
+
+class BrandSendingDomainCreate(BaseModel):
+    domain: str = Field(..., min_length=3, max_length=255)
+    dkim_selector: str = Field(default="inboxy", min_length=1, max_length=64)
+    tracking_domain: str = Field(default="", max_length=255)
+
+
+class BrandSendingDomainRead(BaseModel):
+    id: int
+    brand_id: int
+    domain: str
+    dkim_selector: str
+    dkim_dns_txt: str
+    tracking_domain: str
+    dkim_verified: bool
+    tracking_verified: bool
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class BrandWebhookCreate(BaseModel):
+    url: str = Field(..., min_length=8, max_length=500)
+    description: str = Field(default="", max_length=255)
+    events: list[str] = Field(default_factory=list)
+    is_active: bool = True
+
+
+class BrandWebhookUpdate(BrandWebhookCreate):
+    pass
+
+
+class BrandWebhookRead(BaseModel):
+    id: int
+    brand_id: int
+    url: str
+    description: str
+    events: list[str] = Field(default_factory=list)
+    signing_secret_masked: str
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class WebhookDeliveryLogRead(BaseModel):
+    id: int
+    endpoint_id: int
+    event_type: str
+    response_status: int | None
+    response_body: str
+    attempts: int
+    status: str
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class TransactionalSendRequest(BaseModel):
+    brand_id: int
+    to: EmailStr
+    subject: str = Field(default="", max_length=200)
+    template_id: int | None = None
+    variables: dict[str, str] = Field(default_factory=dict)
+    body_html: str = Field(default="", max_length=200000)
+    plain_text: str = Field(default="", max_length=100000)
+    track_opens: bool = True
+    track_clicks: bool = True
+    idempotency_key: str = Field(default="", max_length=128)
+
+
+class TransactionalSendResponse(BaseModel):
+    job_id: int
+    send_uuid: str
+    recipient_email: EmailStr
+    status: str
+    deduplicated: bool = False
+
+
+class TransactionalJobRead(BaseModel):
+    id: int
+    send_uuid: str
+    recipient_email: str
+    subject: str
+    status: str
+    attempts: int
+    last_error: str
+    opened_at: datetime | None
+    clicked_at: datetime | None
+    sent_at: datetime | None
+    created_at: datetime
+
+
+class BrandEventTriggerRequest(BaseModel):
+    event_name: str = Field(..., min_length=1, max_length=120)
+    email: EmailStr
+    name: str = Field(default="", max_length=120)
+    custom_fields: dict[str, str] = Field(default_factory=dict)
+
+
+class BrandEventTriggerResponse(BaseModel):
+    event_name: str
+    subscriber_email: EmailStr
+    enrolled_automations: int
+
+
+class SubscriberGdprExportResponse(BaseModel):
+    brand_id: int
+    subscriber: BrandSubscriberRead
+    send_history: list[dict[str, Any]] = Field(default_factory=list)
+    exported_at: datetime

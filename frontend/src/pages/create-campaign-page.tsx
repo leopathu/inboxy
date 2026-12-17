@@ -14,17 +14,25 @@ import {
   Check,
   CheckCircle2,
   Eye,
+  LayoutGrid,
   Link2,
   Monitor,
+  Moon,
   Paperclip,
   Save,
   Send,
   Smartphone,
   Sparkles,
   Split,
+  Sun,
   Trash2,
 } from 'lucide-react'
 
+import {
+  BlockEmailBuilder,
+  compileBlocksToHtml,
+  DEFAULT_EMAIL_BLOCKS,
+} from '@/components/block-email-builder'
 import {
   RichTokenEditor,
   type EditorToken,
@@ -203,6 +211,15 @@ export function CreateCampaignPage({
   const [abSamplePercent, setAbSamplePercent] = useState(20)
   const [abWinnerMetric, setAbWinnerMetric] =
     useState<AbWinnerMetric>('open_rate')
+  const [abWaitHours, setAbWaitHours] = useState(4)
+  const [abAutoPickWinner, setAbAutoPickWinner] = useState(false)
+  const [editorMode, setEditorMode] = useState<'richtext' | 'blocks'>('richtext')
+  const [blocksJson, setBlocksJson] = useState(() =>
+    JSON.stringify(DEFAULT_EMAIL_BLOCKS)
+  )
+  const [timezoneSendLocal, setTimezoneSendLocal] = useState(false)
+  const [aiPrompt, setAiPrompt] = useState('')
+  const [aiGenerating, setAiGenerating] = useState(false)
 
   // Step 2 state
   const [lists, setLists] = useState<BrandList[]>([])
@@ -223,6 +240,7 @@ export function CreateCampaignPage({
     'desktop'
   )
   const [previewSampleTags, setPreviewSampleTags] = useState(true)
+  const [previewDark, setPreviewDark] = useState(false)
 
   const [loadingMeta, setLoadingMeta] = useState(true)
   const [savingDraft, setSavingDraft] = useState(false)
@@ -349,6 +367,10 @@ export function CreateCampaignPage({
       ab_variant_b_body_html: isAbTest ? abVariantBBodyHtml : '',
       ab_sample_percent: isAbTest ? abSamplePercent : 20,
       ab_winner_metric: abWinnerMetric,
+      ab_wait_hours: isAbTest ? abWaitHours : 4,
+      ab_auto_pick_winner: isAbTest ? abAutoPickWinner : false,
+      blocks_json: editorMode === 'blocks' ? blocksJson : '',
+      timezone_send_local: timezoneSendLocal,
       list_ids: selectedListIds,
       scheduled_at: status === 'scheduled' ? scheduledAt : '',
       status,
@@ -496,6 +518,49 @@ export function CreateCampaignPage({
       : source
   }, [bodyHtml, plainText, previewSampleTags, queryString])
 
+  async function handleAiAssist(
+    action: 'draft_campaign' | 'suggest_ab_subjects'
+  ) {
+    setError(null)
+    setAiGenerating(true)
+    try {
+      const res = await adminApi.generateAiEmail({
+        brand_id: brand.id,
+        action,
+        prompt:
+          aiPrompt.trim() ||
+          subject.trim() ||
+          `Newsletter campaign for ${brand.brand_name}`,
+        current_subject: subject,
+        current_body: bodyHtml,
+      })
+      if (action === 'draft_campaign') {
+        if (res.subject) setSubject(res.subject)
+        if (res.body_html) {
+          setEditorMode('richtext')
+          setBodyHtml(res.body_html)
+        }
+        if (res.ab_variant_b_subject) {
+          setAbVariantBSubject(res.ab_variant_b_subject)
+        }
+        setDraftNotice(`AI drafted email using ${res.provider_used}.`)
+      } else {
+        setIsAbTest(true)
+        if (res.subject && !subject.trim()) setSubject(res.subject)
+        if (res.ab_variant_b_subject) {
+          setAbVariantBSubject(res.ab_variant_b_subject)
+        }
+        setDraftNotice(`Generated A/B subject lines via ${res.provider_used}.`)
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Unable to generate AI content.'
+      )
+    } finally {
+      setAiGenerating(false)
+    }
+  }
+
   const previewSrcDoc = useMemo(
     () => `<!doctype html>
 <html>
@@ -508,10 +573,10 @@ export function CreateCampaignPage({
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         font-size: 14px;
         line-height: 1.6;
-        color: #18181b;
-        background: #ffffff;
+        color: ${previewDark ? '#f1f5f9' : '#18181b'};
+        background: ${previewDark ? '#0f172a' : '#ffffff'};
       }
-      a { color: #2563eb; }
+      a { color: ${previewDark ? '#60a5fa' : '#2563eb'}; }
       img { max-width: 100%; height: auto; }
       h1, h2, h3 { line-height: 1.3; margin-top: 0.75em; margin-bottom: 0.4em; }
       p { margin: 0 0 0.9em; }
@@ -519,7 +584,7 @@ export function CreateCampaignPage({
   </head>
   <body>${renderedBodyHtml}</body>
 </html>`,
-    [renderedBodyHtml]
+    [renderedBodyHtml, previewDark]
   )
 
   return (
@@ -652,6 +717,45 @@ export function CreateCampaignPage({
               </CardHeader>
 
               <CardContent className="space-y-5">
+                <div className="space-y-2 rounded-lg border bg-primary/5 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-primary">
+                      <Sparkles className="size-3.5" aria-hidden="true" />
+                      <span>AI Content Studio</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={aiGenerating}
+                        onClick={() => void handleAiAssist('draft_campaign')}
+                      >
+                        <Sparkles className="size-3" aria-hidden="true" />
+                        <span>
+                          {aiGenerating ? 'Drafting...' : 'Draft Subject & Body'}
+                        </span>
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={aiGenerating}
+                        onClick={() => void handleAiAssist('suggest_ab_subjects')}
+                      >
+                        <Split className="size-3" aria-hidden="true" />
+                        <span>Suggest A/B Subject</span>
+                      </Button>
+                    </div>
+                  </div>
+                  <Input
+                    value={aiPrompt}
+                    onChange={(e) => setAiPrompt(e.target.value)}
+                    placeholder="Optional AI brief (e.g. Announce v1.2.0 launch with 20% off annual plans)..."
+                    className="h-8 bg-background text-xs"
+                  />
+                </div>
+
                 <div className="space-y-1.5">
                   <Label htmlFor={subjectId}>Subject</Label>
                   <Input
@@ -948,6 +1052,38 @@ export function CreateCampaignPage({
                         </div>
                       </div>
 
+                      <div className="grid gap-4 sm:grid-cols-2 rounded-md border bg-background p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <p className="text-xs font-medium">Auto-pick Winner</p>
+                            <p className="text-[11px] text-muted-foreground">
+                              Automatically send winning variant to holdout recipients
+                            </p>
+                          </div>
+                          <Switch
+                            checked={abAutoPickWinner}
+                            onCheckedChange={setAbAutoPickWinner}
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <Label htmlFor="ab-wait-hours" className="text-xs">
+                            Evaluation Wait Window (hours)
+                          </Label>
+                          <Input
+                            id="ab-wait-hours"
+                            type="number"
+                            min={1}
+                            max={168}
+                            value={abWaitHours}
+                            onChange={(e) =>
+                              setAbWaitHours(
+                                Math.min(168, Math.max(1, Number(e.target.value) || 4))
+                              )
+                            }
+                          />
+                        </div>
+                      </div>
+
                       <div className="space-y-1.5">
                         <Label htmlFor="ab-var-b-body">
                           Variant B HTML Body (optional — leaves Variant A body
@@ -965,20 +1101,56 @@ export function CreateCampaignPage({
                   )}
                 </div>
 
-                {/* CKEditor Body */}
+                {/* Body: Rich Text (CKEditor 5) OR Visual Block Builder */}
                 <div className="space-y-2">
-                  <Label htmlFor={bodyEditorId}>Body</Label>
-                  <RichTokenEditor
-                    id={bodyEditorId}
-                    value={bodyHtml}
-                    onChange={setBodyHtml}
-                    tokens={allTokens}
-                    sampleTemplate={DEFAULT_CAMPAIGN_BODY.replace(
-                      '${Brand}',
-                      brand.brand_name
-                    )}
-                    placeholder="Design your email campaign..."
-                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Label htmlFor={bodyEditorId}>Body</Label>
+                    <div className="inline-flex rounded-md border bg-muted/40 p-0.5">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant={editorMode === 'richtext' ? 'secondary' : 'ghost'}
+                        onClick={() => setEditorMode('richtext')}
+                      >
+                        Rich Text (CKEditor)
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant={editorMode === 'blocks' ? 'secondary' : 'ghost'}
+                        onClick={() => {
+                          setEditorMode('blocks')
+                          setBodyHtml(
+                            compileBlocksToHtml(JSON.parse(blocksJson))
+                          )
+                        }}
+                      >
+                        <LayoutGrid className="size-3" aria-hidden="true" />
+                        <span>Visual Block Builder</span>
+                      </Button>
+                    </div>
+                  </div>
+                  {editorMode === 'blocks' ? (
+                    <BlockEmailBuilder
+                      blocksJson={blocksJson}
+                      onChange={(nextJson, compiledHtml) => {
+                        setBlocksJson(nextJson)
+                        setBodyHtml(compiledHtml)
+                      }}
+                    />
+                  ) : (
+                    <RichTokenEditor
+                      id={bodyEditorId}
+                      value={bodyHtml}
+                      onChange={setBodyHtml}
+                      tokens={allTokens}
+                      sampleTemplate={DEFAULT_CAMPAIGN_BODY.replace(
+                        '${Brand}',
+                        brand.brand_name
+                      )}
+                      placeholder="Design your email campaign..."
+                    />
+                  )}
                 </div>
 
                 {/* Plain Text Version */}
@@ -1344,6 +1516,15 @@ export function CreateCampaignPage({
                       <span>Schedule this campaign</span>
                     </Button>
                   </div>
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="text-xs text-muted-foreground">
+                      Send in subscriber&apos;s local timezone (when recorded)
+                    </span>
+                    <Switch
+                      checked={timezoneSendLocal}
+                      onCheckedChange={setTimezoneSendLocal}
+                    />
+                  </div>
                 </div>
               </CardContent>
               <CardFooter className="justify-between border-t pt-4">
@@ -1385,6 +1566,20 @@ export function CreateCampaignPage({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant={previewDark ? 'secondary' : 'outline'}
+                    onClick={() => setPreviewDark((v) => !v)}
+                    aria-label="Toggle dark mode preview"
+                  >
+                    {previewDark ? (
+                      <Sun className="size-3.5" aria-hidden="true" />
+                    ) : (
+                      <Moon className="size-3.5" aria-hidden="true" />
+                    )}
+                    <span>{previewDark ? 'Dark' : 'Light'}</span>
+                  </Button>
                   <Button
                     type="button"
                     size="xs"

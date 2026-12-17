@@ -68,3 +68,15 @@ This document tracks what is currently implemented in **Inboxy** and the remaini
 - [x] **Public Hosted Subscribe Forms & Embed Snippets**: Hosted `/subscribe/:brandSlug/:listId` endpoint and copyable HTML/JS embed snippet per list with honeypot / CAPTCHA spam protection.
 - [x] **Database Migrations & Production Compose**: Replace startup SQLite `ALTER TABLE` helpers in `backend/app/main.py` with **Alembic** migrations and test PostgreSQL service profiles in `compose.yaml`.
 - [x] **Open-Source Community Files**: Add `LICENSE` (e.g., MIT / Apache-2.0 / AGPL-3.0), `CONTRIBUTING.md`, `.github/workflows` CI (pytest + `tsc -b` + `oxlint` + Docker build), and public API documentation for `/subscribe` and transactional send endpoints.
+
+---
+
+## 4. Delivered in `v1.2.0`
+
+- [x] **AI Providers Hub (`System → AI Providers`)**: Encrypted connections for OpenAI, Anthropic Claude, AWS Bedrock (SigV4), Azure AI Foundry, Google Gemini, and Custom OpenAI-compatible endpoints (`ai_providers.py`, `ai_gateway.py`), plus optional per-brand `ai_provider_id` overrides.
+- [x] **AI Management Chatbot Copilot & Content Studio (`/assistant` + `Ctrl/Cmd+K` Drawer)**: RBAC-enforced conversational assistant with persisted thread history, confirmation cards (`confirm`/`cancel`) for mutating actions, and inline campaign/template copy generation (`ai_assistant.py`, `ai_agent.py`).
+- [x] **Transactional Email API & Priority Queue**: `POST /api/v1/transactional/send` (`template_id`, `{{var}}` substitution, `idempotency_key`) and `/brands/:brandId/transactional` dashboard (`transactional.py`, `transactional-page.tsx`).
+- [x] **Built-in 2048-Bit RSA DKIM Signing & Custom CNAME Tracking Domains**: Key generation/rotation (`BrandSendingDomain`), automatic RFC 6376 `DKIM-Signature` header attachment, and custom tracking URL rewriting (`dkim.py`, `brand-domains-webhooks-section.tsx`).
+- [x] **Outbound HMAC Webhooks & API Event Automation Triggers**: Signed `X-Inboxy-Signature` webhook delivery + logs (`webhooks_outbound.py`) and incoming `POST /api/v1/brands/{brand_id}/events` trigger ingestion.
+- [x] **Visual Block Email Builder, Dark-Mode Preview & Automated A/B Winner Rollout**: Structured responsive block builder (`block-email-builder.tsx`), Dark Mode preview, `ab_wait_hours` / `ab_auto_pick_winner`, and `timezone_send_local`.
+- [x] **Standalone Worker, TOTP 2FA, Rate Limiting, GDPR & Observability**: `backend/app/worker.py` (`--profile worker`), RFC 6238 TOTP MFA (`/auth/mfa/*`), sliding-window rate limiters (`429`), GDPR export/erase (`list_details.py`), `/api/v1/health/ready`, and Prometheus `/metrics`.

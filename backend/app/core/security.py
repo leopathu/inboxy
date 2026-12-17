@@ -129,3 +129,13 @@ def decrypt_secret(ciphertext: str) -> str:
 
     keystream = _derive_stream(enc_key, nonce, len(cipher))
     return bytes(a ^ b for a, b in zip(cipher, keystream)).decode("utf-8", errors="ignore")
+
+
+def mask_secret(plaintext_or_encrypted: str, visible_suffix: int = 4) -> str:
+    """Return a masked display string preserving only a short trailing suffix."""
+    raw = decrypt_secret(plaintext_or_encrypted) if plaintext_or_encrypted else ""
+    if not raw:
+        return ""
+    if len(raw) <= visible_suffix + 2:
+        return "*" * len(raw)
+    return f"***{raw[-visible_suffix:]}"

@@ -17,6 +17,7 @@ from app.models.admin import (
 )
 from app.schemas.admin import WebhookIngestResponse
 from app.services.delivery import recalculate_campaign_metrics
+from app.services.webhooks_outbound import dispatch_brand_webhook_event
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 
@@ -109,6 +110,16 @@ def _apply_suppression_event(
                     )
                 )
                 blocklisted = True
+
+    if event_kind in {"bounce", "complaint"}:
+        out_event = "email.bounced" if event_kind == "bounce" else "email.complained"
+        for bid in touched_brands:
+            dispatch_brand_webhook_event(
+                bid,
+                out_event,
+                {"email": normalized, "provider": provider_label, "reason": reason[:200]},
+                db,
+            )
 
     db.add(
         ActivityLog(

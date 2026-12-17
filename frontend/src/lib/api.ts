@@ -304,6 +304,7 @@ export interface Brand {
   sending_limit: number | null
   reset_day_of_month: number | null
   smtp_server_id: number | null
+  ai_provider_id?: number | null
   admin_user_id: number
   admin_email: string
   created_at: string
@@ -320,6 +321,7 @@ export interface BrandCreatePayload {
   sending_limit: number | null
   reset_day_of_month: number | null
   smtp_server_id?: number | null
+  ai_provider_id?: number | null
   admin_email: string
   admin_password: string
 }
@@ -334,6 +336,7 @@ export interface BrandUpdatePayload {
   sending_limit: number | null
   reset_day_of_month: number | null
   smtp_server_id?: number | null
+  ai_provider_id?: number | null
 }
 
 export interface CampaignAttachment {
@@ -363,6 +366,10 @@ export interface BrandCampaign {
   ab_sample_percent?: number
   ab_winner_metric?: AbWinnerMetric
   ab_winner_variant?: AbWinnerVariant
+  ab_wait_hours?: number
+  ab_auto_pick_winner?: boolean
+  blocks_json?: string
+  timezone_send_local?: boolean
   list_ids: number[]
   scheduled_at: string
   status: CampaignStatus
@@ -390,6 +397,10 @@ export interface BrandCampaignCreatePayload {
   ab_variant_b_body_html?: string
   ab_sample_percent?: number
   ab_winner_metric?: AbWinnerMetric
+  ab_wait_hours?: number
+  ab_auto_pick_winner?: boolean
+  blocks_json?: string
+  timezone_send_local?: boolean
   list_ids: number[]
   scheduled_at: string
   status: CampaignStatus
@@ -402,6 +413,7 @@ export interface BrandTemplate {
   name: string
   subject: string
   body_html: string
+  blocks_json?: string
   created_at: string
 }
 
@@ -409,6 +421,7 @@ export interface BrandTemplatePayload {
   name: string
   subject: string
   body_html: string
+  blocks_json?: string
 }
 
 export interface TrackedLinkStat {
@@ -778,12 +791,244 @@ export interface AuthUser {
   name: string
   role: UserRole
   assigned_brand_id: number | null
+  totp_enabled?: boolean
 }
 
 export interface LoginResponse {
   access_token: string
   token_type: 'bearer'
   user: AuthUser
+  mfa_required?: boolean
+  mfa_token?: string
+}
+
+export interface MfaSetupResponse {
+  secret: string
+  otpauth_uri: string
+  enabled: boolean
+}
+
+export type AiProviderType =
+  | 'openai'
+  | 'anthropic'
+  | 'aws_bedrock'
+  | 'azure_foundry'
+  | 'gemini'
+  | 'custom'
+
+export interface AiProviderPreset {
+  label: string
+  default_model: string
+  base_url: string
+  region: string
+  api_version: string
+  models: string[]
+}
+
+export interface AiProvider {
+  id: number
+  name: string
+  provider: AiProviderType
+  model_id: string
+  base_url: string
+  region: string
+  deployment_name: string
+  api_version: string
+  access_key_id: string
+  temperature: number
+  max_tokens: number
+  is_default: boolean
+  is_active: boolean
+  has_api_key: boolean
+  api_key_masked: string
+  has_extra_secret: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface AiProviderCreatePayload {
+  name: string
+  provider: AiProviderType
+  model_id: string
+  base_url?: string
+  region?: string
+  deployment_name?: string
+  api_version?: string
+  access_key_id?: string
+  api_key?: string
+  extra_secret?: string
+  temperature?: number
+  max_tokens?: number
+  is_default?: boolean
+  is_active?: boolean
+}
+
+export interface AiProviderCollectionResponse {
+  items: AiProvider[]
+  total: number
+  default_provider_id: number | null
+}
+
+export interface AiProviderTestResponse {
+  ok: boolean
+  provider_id: number
+  provider: AiProviderType
+  model_id: string
+  message: string
+}
+
+export interface AiPendingAction {
+  tool: string
+  arguments: Record<string, unknown>
+  brand_id?: number | null
+  summary: string
+}
+
+export interface AiMessage {
+  id: number
+  conversation_id: number
+  role: 'user' | 'assistant' | 'system' | string
+  content: string
+  tool_calls: Array<Record<string, unknown>>
+  pending_action: AiPendingAction | null
+  action_status: '' | 'pending' | 'executed' | 'cancelled' | string
+  created_at: string
+}
+
+export interface AiConversation {
+  id: number
+  user_email: string
+  brand_id: number | null
+  title: string
+  created_at: string
+  updated_at: string
+}
+
+export interface AiConversationDetail {
+  conversation: AiConversation
+  messages: AiMessage[]
+}
+
+export interface AiChatResponse {
+  conversation: AiConversation
+  user_message: AiMessage
+  assistant_message: AiMessage
+}
+
+export type AiGenerateAction =
+  | 'draft_campaign'
+  | 'suggest_ab_subjects'
+  | 'rewrite_tone'
+  | 'generate_template'
+
+export interface AiGenerateEmailPayload {
+  brand_id: number
+  action: AiGenerateAction
+  prompt?: string
+  current_subject?: string
+  current_body?: string
+}
+
+export interface AiGenerateEmailResponse {
+  subject: string
+  ab_variant_b_subject: string
+  body_html: string
+  suggestions: string[]
+  provider_used: string
+}
+
+export interface BrandSendingDomain {
+  id: number
+  brand_id: number
+  domain: string
+  dkim_selector: string
+  dkim_dns_txt: string
+  tracking_domain: string
+  dkim_verified: boolean
+  tracking_verified: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface BrandSendingDomainPayload {
+  domain: string
+  dkim_selector: string
+  tracking_domain: string
+}
+
+export interface BrandWebhookEndpoint {
+  id: number
+  brand_id: number
+  url: string
+  description: string
+  events: string[]
+  signing_secret_masked: string
+  is_active: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface BrandWebhookCreatePayload {
+  url: string
+  description: string
+  events: string[]
+  is_active: boolean
+}
+
+export interface WebhookDeliveryLog {
+  id: number
+  endpoint_id: number
+  event_type: string
+  response_status: number | null
+  response_body: string
+  attempts: number
+  status: string
+  created_at: string
+}
+
+export interface TransactionalSendPayload {
+  brand_id: number
+  to: string
+  subject?: string
+  template_id?: number | null
+  variables?: Record<string, string>
+  body_html?: string
+  idempotency_key?: string
+}
+
+export interface TransactionalSendResponse {
+  job_id: number
+  send_uuid: string
+  recipient_email: string
+  status: string
+  deduplicated: boolean
+}
+
+export interface TransactionalJob {
+  id: number
+  send_uuid: string
+  recipient_email: string
+  subject: string
+  status: string
+  attempts: number
+  last_error: string
+  opened_at: string | null
+  clicked_at: string | null
+  sent_at: string | null
+  created_at: string
+}
+
+export interface SubscriberGdprExport {
+  exported_at: string
+  subscriber: BrandSubscriber
+  delivery_history: Array<{
+    send_uuid: string
+    subject: string
+    status: string
+    sent_at: string | null
+    opened_at: string | null
+    clicked_at: string | null
+  }>
 }
 
 export interface WorkerTickResponse {
@@ -1377,5 +1622,139 @@ export const adminApi = {
   checkBrandDomainDns: (brandId: number, dkimSelector = 'inboxy') =>
     request<BrandDomainDnsResponse>(
       `/brands/${brandId}/domain-dns-check?dkim_selector=${encodeURIComponent(dkimSelector)}`
+    ),
+  verifyLoginMfa: (mfa_token: string, code: string) =>
+    request<LoginResponse>('/auth/login/mfa', {
+      method: 'POST',
+      body: JSON.stringify({ mfa_token, code }),
+    }),
+  setupMfa: () =>
+    request<MfaSetupResponse>('/auth/mfa/setup', { method: 'POST' }),
+  enableMfa: (code: string) =>
+    request<MfaSetupResponse>('/auth/mfa/verify', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+  disableMfa: (code: string) =>
+    request<MfaSetupResponse>('/auth/mfa/disable', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+  getAiProviderPresets: () =>
+    request<Record<string, AiProviderPreset>>('/system-settings/ai-providers/presets'),
+  listAiProviders: () =>
+    request<AiProviderCollectionResponse>('/system-settings/ai-providers'),
+  createAiProvider: (payload: AiProviderCreatePayload) =>
+    request<AiProvider>('/system-settings/ai-providers', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateAiProvider: (providerId: number, payload: AiProviderCreatePayload) =>
+    request<AiProvider>(`/system-settings/ai-providers/${providerId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  setDefaultAiProvider: (providerId: number) =>
+    request<AiProvider>(`/system-settings/ai-providers/${providerId}/set-default`, {
+      method: 'POST',
+    }),
+  testAiProvider: (providerId: number) =>
+    request<AiProviderTestResponse>(`/system-settings/ai-providers/${providerId}/test`, {
+      method: 'POST',
+    }),
+  deleteAiProvider: (providerId: number) =>
+    request<void>(`/system-settings/ai-providers/${providerId}`, {
+      method: 'DELETE',
+    }),
+  listAiConversations: () =>
+    request<AiConversation[]>('/ai/conversations'),
+  getAiConversation: (conversationId: number) =>
+    request<AiConversationDetail>(`/ai/conversations/${conversationId}`),
+  deleteAiConversation: (conversationId: number) =>
+    request<void>(`/ai/conversations/${conversationId}`, {
+      method: 'DELETE',
+    }),
+  sendAiChat: (payload: {
+    conversation_id?: number | null
+    brand_id?: number | null
+    message: string
+    auto_approve?: boolean
+  }) =>
+    request<AiChatResponse>('/ai/chat', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  confirmAiAction: (conversationId: number, messageId: number) =>
+    request<AiMessage>(
+      `/ai/conversations/${conversationId}/messages/${messageId}/confirm`,
+      { method: 'POST' }
+    ),
+  cancelAiAction: (conversationId: number, messageId: number) =>
+    request<AiMessage>(
+      `/ai/conversations/${conversationId}/messages/${messageId}/cancel`,
+      { method: 'POST' }
+    ),
+  generateAiEmail: (payload: AiGenerateEmailPayload) =>
+    request<AiGenerateEmailResponse>('/ai/generate-email', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  listBrandDomains: (brandId: number) =>
+    request<BrandSendingDomain[]>(`/brands/${brandId}/domains`),
+  upsertBrandDomain: (brandId: number, payload: BrandSendingDomainPayload) =>
+    request<BrandSendingDomain>(`/brands/${brandId}/domains`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  rotateBrandDkim: (brandId: number, domainId: number) =>
+    request<BrandSendingDomain>(
+      `/brands/${brandId}/domains/${domainId}/rotate-dkim`,
+      { method: 'POST' }
+    ),
+  deleteBrandDomain: (brandId: number, domainId: number) =>
+    request<void>(`/brands/${brandId}/domains/${domainId}`, {
+      method: 'DELETE',
+    }),
+  listBrandWebhooks: (brandId: number) =>
+    request<BrandWebhookEndpoint[]>(`/brands/${brandId}/webhooks`),
+  createBrandWebhook: (brandId: number, payload: BrandWebhookCreatePayload) =>
+    request<BrandWebhookEndpoint>(`/brands/${brandId}/webhooks`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateBrandWebhook: (
+    brandId: number,
+    webhookId: number,
+    payload: BrandWebhookCreatePayload
+  ) =>
+    request<BrandWebhookEndpoint>(`/brands/${brandId}/webhooks/${webhookId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteBrandWebhook: (brandId: number, webhookId: number) =>
+    request<void>(`/brands/${brandId}/webhooks/${webhookId}`, {
+      method: 'DELETE',
+    }),
+  testBrandWebhook: (brandId: number, webhookId: number) =>
+    request<{ delivered_endpoints: number }>(`/brands/${brandId}/webhooks/${webhookId}/test`, {
+      method: 'POST',
+    }),
+  listBrandWebhookLogs: (brandId: number) =>
+    request<WebhookDeliveryLog[]>(`/brands/${brandId}/webhooks/logs`),
+  sendTransactionalEmail: (payload: TransactionalSendPayload) =>
+    request<TransactionalSendResponse>('/transactional/send', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  listTransactionalLogs: (brandId: number, limit = 50) =>
+    request<TransactionalJob[]>(`/transactional/${brandId}/logs?limit=${limit}`),
+  exportSubscriberGdpr: (brandId: number, listId: number, subscriberId: number) =>
+    request<SubscriberGdprExport>(
+      `/brands/${brandId}/lists/${listId}/subscribers/${subscriberId}/gdpr-export`
+    ),
+  eraseSubscriberGdpr: (brandId: number, listId: number, subscriberId: number) =>
+    request<{ status: string; anonymized_email: string }>(
+      `/brands/${brandId}/lists/${listId}/subscribers/${subscriberId}/gdpr-erase`,
+      { method: 'DELETE' }
     ),
 }

@@ -11,6 +11,7 @@ import {
   ImagePlus,
   Monitor,
   Moon,
+  ShieldCheck,
   Sun,
   X,
 } from 'lucide-react'
@@ -31,6 +32,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import {
   adminApi,
+  type MfaSetupResponse,
   type WorkspaceSettings,
   type WorkspaceSettingsUpdate,
 } from '@/lib/api'
@@ -66,6 +68,11 @@ export function SettingsPage({
   const [saving, setSaving] = useState(false)
   const [saveMessage, setSaveMessage] = useState<string | null>(null)
   const [saveError, setSaveError] = useState<string | null>(null)
+
+  const [mfaSetup, setMfaSetup] = useState<MfaSetupResponse | null>(null)
+  const [mfaCode, setMfaCode] = useState('')
+  const [mfaBusy, setMfaBusy] = useState(false)
+  const [mfaStatusMsg, setMfaStatusMsg] = useState<string | null>(null)
 
   const workspaceNameId = useId()
   const appLogoUrlId = useId()
@@ -129,6 +136,51 @@ export function SettingsPage({
   function handleSelectTheme(choice: ThemePreference) {
     setThemePreference(choice)
     onThemeChange(choice)
+  }
+
+  async function handleSetupMfa() {
+    setMfaBusy(true)
+    setMfaStatusMsg(null)
+    try {
+      const res = await adminApi.setupMfa()
+      setMfaSetup(res)
+    } catch (err) {
+      setMfaStatusMsg(err instanceof Error ? err.message : 'Unable to start 2FA setup.')
+    } finally {
+      setMfaBusy(false)
+    }
+  }
+
+  async function handleVerifyEnableMfa() {
+    if (!mfaCode.trim()) return
+    setMfaBusy(true)
+    setMfaStatusMsg(null)
+    try {
+      const res = await adminApi.enableMfa(mfaCode.trim())
+      setMfaSetup(res)
+      setMfaCode('')
+      setMfaStatusMsg('Two-factor authentication is now enabled for your account.')
+    } catch (err) {
+      setMfaStatusMsg(err instanceof Error ? err.message : 'Invalid TOTP code.')
+    } finally {
+      setMfaBusy(false)
+    }
+  }
+
+  async function handleDisableMfa() {
+    if (!mfaCode.trim()) return
+    setMfaBusy(true)
+    setMfaStatusMsg(null)
+    try {
+      const res = await adminApi.disableMfa(mfaCode.trim())
+      setMfaSetup(res)
+      setMfaCode('')
+      setMfaStatusMsg('Two-factor authentication has been disabled.')
+    } catch (err) {
+      setMfaStatusMsg(err instanceof Error ? err.message : 'Invalid TOTP code.')
+    } finally {
+      setMfaBusy(false)
+    }
   }
 
   return (
@@ -404,6 +456,81 @@ export function SettingsPage({
                 </button>
               )
             })}
+          </CardContent>
+        </Card>
+
+        {/* Two-Factor Authentication (TOTP) Card */}
+        <Card className="lg:col-span-3">
+          <CardHeader>
+            <h2 className="flex items-center gap-2 text-base font-semibold">
+              <ShieldCheck className="size-4 text-primary" aria-hidden="true" />
+              Account Two-Factor Authentication (TOTP)
+            </h2>
+            <CardDescription>
+              Protect your personal login with an RFC 6238 authenticator app (Google Authenticator,
+              1Password, Bitwarden).
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {mfaStatusMsg && (
+              <Alert>
+                <AlertDescription>{mfaStatusMsg}</AlertDescription>
+              </Alert>
+            )}
+            {!mfaSetup ? (
+              <Button type="button" variant="outline" disabled={mfaBusy} onClick={() => void handleSetupMfa()}>
+                {mfaBusy ? 'Loading...' : 'Configure 2FA Authenticator'}
+              </Button>
+            ) : (
+              <div className="space-y-3 rounded-lg border p-4 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-sm">
+                    Status: {mfaSetup.enabled ? 'Enabled' : 'Not yet activated'}
+                  </span>
+                </div>
+                {!mfaSetup.enabled && (
+                  <div className="space-y-1.5">
+                    <p className="text-muted-foreground">
+                      Add this Base32 secret or URI in your authenticator app:
+                    </p>
+                    <p className="rounded bg-muted p-2 font-mono break-all">
+                      Secret: {mfaSetup.secret}
+                    </p>
+                    <p className="rounded bg-muted p-2 font-mono break-all text-[11px]">
+                      {mfaSetup.otpauth_uri}
+                    </p>
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input
+                    value={mfaCode}
+                    onChange={(e) => setMfaCode(e.target.value)}
+                    placeholder="Enter 6-digit TOTP code"
+                    className="max-w-xs font-mono"
+                  />
+                  {mfaSetup.enabled ? (
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      size="sm"
+                      disabled={mfaBusy || !mfaCode.trim()}
+                      onClick={() => void handleDisableMfa()}
+                    >
+                      Disable 2FA
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={mfaBusy || !mfaCode.trim()}
+                      onClick={() => void handleVerifyEnableMfa()}
+                    >
+                      Verify &amp; Enable 2FA
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
           </CardContent>
         </Card>
       </div>

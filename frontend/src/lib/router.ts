@@ -6,11 +6,14 @@ export type AdminSection =
   | 'settings'
   | 'system-settings'
   | 'smtp-servers'
+  | 'ai-providers'
+  | 'ai-assistant'
 
 export type BrandSection =
   | 'brand-overview'
   | 'brand-campaigns'
   | 'brand-templates'
+  | 'brand-transactional'
   | 'brand-lists'
   | 'brand-subscribers'
   | 'brand-automations'
@@ -50,6 +53,9 @@ const GLOBAL_PATH_TO_SECTION: Record<string, AdminSection> = {
   settings: 'settings',
   'system-settings': 'system-settings',
   'smtp-servers': 'smtp-servers',
+  'ai-providers': 'ai-providers',
+  assistant: 'ai-assistant',
+  'ai-assistant': 'ai-assistant',
 }
 
 const BRAND_SEGMENT_TO_SECTION: Record<string, BrandSection> = {
@@ -57,6 +63,7 @@ const BRAND_SEGMENT_TO_SECTION: Record<string, BrandSection> = {
   overview: 'brand-overview',
   campaigns: 'brand-campaigns',
   templates: 'brand-templates',
+  transactional: 'brand-transactional',
   lists: 'brand-lists',
   subscribers: 'brand-subscribers',
   automations: 'brand-automations',
@@ -69,6 +76,7 @@ const BRAND_SECTION_TO_SEGMENT: Record<BrandSection, string> = {
   'brand-overview': '',
   'brand-campaigns': '/campaigns',
   'brand-templates': '/templates',
+  'brand-transactional': '/transactional',
   'brand-lists': '/lists',
   'brand-subscribers': '/subscribers',
   'brand-automations': '/automations',
@@ -95,6 +103,9 @@ export function buildPath(route: AppRoute): string {
     return `/subscribe/${route.brandSlug}/${route.listId}`
   }
   if (route.kind === 'global') {
+    if (route.section === 'ai-assistant') {
+      return '/assistant'
+    }
     return `/${route.section}`
   }
   if (route.kind === 'brand-campaign-new') {

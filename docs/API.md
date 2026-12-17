@@ -95,8 +95,23 @@ Matching recipients are marked `bounced` / `spam` / `unsubscribed`, and hard bou
 - `PATCH / DELETE /api/v1/brands/{brand_id}/templates/{template_id}`
 - `POST /api/v1/brands/{brand_id}/templates/{template_id}/duplicate`
 
-### Lists, Blocklist & Visual Automations
+### Lists, Blocklist, GDPR & Visual Automations
 - `GET / POST / DELETE /api/v1/brands/{brand_id}/lists` & `POST /api/v1/brands/{brand_id}/lists/{list_id}/sync-segment`
 - `GET /api/v1/brands/{brand_id}/lists/{list_id}/detail` & `/subscribers/*` (`bulk-import`, `bulk-delete`, `mass-unsubscribe`, `export`)
+- `GET /api/v1/brands/{brand_id}/lists/{list_id}/subscribers/{subscriber_id}/gdpr-export` — Full subscriber & delivery telemetry JSON export
+- `DELETE /api/v1/brands/{brand_id}/lists/{list_id}/subscribers/{subscriber_id}/gdpr-erase` — GDPR Right-to-Erasure PII anonymization
 - `GET / POST /api/v1/brands/{brand_id}/blocklist` & `POST /bulk-import`
 - `GET / POST / PATCH / DELETE /api/v1/brands/{brand_id}/automations` & `POST /{automation_id}/simulate`
+- `POST /api/v1/brands/{brand_id}/events` — Ingest custom JSON `api_event` payloads to enroll subscribers into active workflows
+
+### Transactional Email, DKIM & Outbound Webhooks (`v1.2.0`)
+- `POST /api/v1/transactional/send` — High-priority transactional dispatch with saved `template_id`, `{{var}}` substitution, and `idempotency_key` deduplication
+- `GET /api/v1/transactional/{brand_id}/logs` — Recent transactional jobs and tracking metrics
+- `GET / POST /api/v1/brands/{brand_id}/domains`, `POST /{brand_id}/domains/{domain_id}/rotate-dkim`, `DELETE /{brand_id}/domains/{domain_id}` — 2048-bit RSA DKIM keys & custom tracking CNAMEs
+- `GET / POST /api/v1/brands/{brand_id}/webhooks`, `PATCH / DELETE / POST .../test`, `GET /api/v1/brands/{brand_id}/webhooks/logs` — HMAC-SHA256 signed outbound webhooks
+
+### AI Providers, AI Copilot & Auth Security (`v1.2.0`)
+- `GET /presets`, `GET / POST / PATCH / DELETE /api/v1/system-settings/ai-providers`, `POST /{id}/set-default`, `POST /{id}/test`
+- `GET /api/v1/ai/conversations`, `POST /api/v1/ai/chat`, `POST /api/v1/ai/conversations/{id}/messages/{msg_id}/confirm|cancel`, `POST /api/v1/ai/generate-email`
+- `POST /api/v1/auth/login/mfa`, `POST /api/v1/auth/mfa/setup`, `POST /api/v1/auth/mfa/verify`, `POST /api/v1/auth/mfa/disable`
+- `GET /api/v1/health/ready` & `GET /metrics` (Prometheus text exposition)
