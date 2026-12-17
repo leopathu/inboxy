@@ -1,5 +1,5 @@
 import { useId, useState, type FormEvent } from 'react'
-import { AlertCircle, Command, Eye, EyeOff, Lock, LogIn, ShieldCheck } from 'lucide-react'
+import { AlertCircle, Command, Eye, EyeOff, LogIn, ShieldCheck } from 'lucide-react'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -96,11 +96,11 @@ export function LoginPage({
               <h2 className="text-base font-semibold">
                 {mfaToken ? 'Two-Factor Verification' : 'Workspace Login'}
               </h2>
-              <CardDescription>
-                {mfaToken
-                  ? 'Enter the 6-digit code from your authenticator app.'
-                  : 'Enter your administrator, editor, viewer, or brand admin credentials.'}
-              </CardDescription>
+              {mfaToken && (
+                <CardDescription>
+                  Enter the 6-digit code from your authenticator app.
+                </CardDescription>
+              )}
             </CardHeader>
 
             <CardContent className="space-y-4">
@@ -155,7 +155,7 @@ export function LoginPage({
                   autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="maya.lin@inboxy.dev"
+                  placeholder="you@example.com"
                 />
               </div>
 
@@ -187,31 +187,6 @@ export function LoginPage({
                     ) : (
                       <Eye className="size-4" aria-hidden="true" />
                     )}
-                  </Button>
-                </div>
-              </div>
-
-              <div className="rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <p className="font-medium text-foreground">
-                      Demo Seed Admin
-                    </p>
-                    <p className="font-mono">
-                      maya.lin@inboxy.dev / AdminPortal#2026
-                    </p>
-                  </div>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    onClick={() => {
-                      setEmail('maya.lin@inboxy.dev')
-                      setPassword('AdminPortal#2026')
-                    }}
-                  >
-                    <Lock className="size-3" aria-hidden="true" />
-                    <span>Fill</span>
                   </Button>
                 </div>
               </div>
